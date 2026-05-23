@@ -6,6 +6,7 @@ import {
   type CustomerAgreementLineView,
   type CustomerAgreementTotals,
 } from '../modules/customers/customer-agreement.service.js'
+import { toMoneyNumber } from '../utils/money.js'
 
 type ReceiptDb = Prisma.TransactionClient | typeof prisma
 
@@ -364,7 +365,7 @@ function buildVendorReceiptSnapshot(payment: VendorReceiptPaymentRecord): Vendor
     },
     expense: {
       id: payment.expense.id,
-      amount: payment.expense.amount,
+      amount: toMoneyNumber(payment.expense.amount),
       billNumber: payment.expense.billNumber,
       billDate: payment.expense.billDate?.toISOString() ?? null,
       dueDate: payment.expense.dueDate?.toISOString() ?? null,

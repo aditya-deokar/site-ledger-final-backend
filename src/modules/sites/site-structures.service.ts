@@ -3,6 +3,7 @@ import { sumDirectionalLedgerAmounts } from '../../services/customer-ledger.serv
 import { invalidateSiteListCaches } from '../../services/cache-invalidation.js'
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
+import { toMoneyNumber } from '../../utils/money.js'
 import { getSiteForUser } from './site-access.service.js'
 
 async function syncSiteStructureCounts(siteId: string) {
@@ -323,10 +324,10 @@ export async function getFloorsForUser(siteId: string, userId: string) {
                 name: flat.customer.name,
                 phone: flat.customer.phone,
                 email: flat.customer.email,
-                sellingPrice: flat.customer.sellingPrice,
-                bookingAmount: flat.customer.bookingAmount,
+                sellingPrice: toMoneyNumber(flat.customer.sellingPrice),
+                bookingAmount: toMoneyNumber(flat.customer.bookingAmount),
                 amountPaid,
-                remaining: flat.customer.sellingPrice - amountPaid,
+                remaining: toMoneyNumber(flat.customer.sellingPrice) - amountPaid,
                 customerType: flat.customer.customerType,
                 createdAt: flat.customer.createdAt.toISOString(),
               }

@@ -15,6 +15,7 @@ import { getCompanyForUser } from '../../shared/access/company-access.js'
 import { invalidateSiteListCaches } from '../../services/cache-invalidation.js'
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
+import { toMoneyNumber } from '../../utils/money.js'
 import { getSiteAgreementFinancials } from '../customers/customer-agreement.service.js'
 
 export type SiteServiceError = {
@@ -208,7 +209,25 @@ export async function getSitesForUser(userId: string, showArchived?: 'true' | 'f
   if (!company) return null
 
   const cacheKey = `${CacheKeys.siteList(company.id)}:${showArchived ?? 'default'}`
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<{ sites: Array<{
+    id: string
+    name: string
+    address: string
+    projectType: string
+    totalFloors: number | null
+    totalFlats: number | null
+    slug: string
+    isActive: boolean
+    partnerAllocatedFund: number
+    investorAllocatedFund: number
+    allocatedFund: number
+    totalExpenses: number
+    customerPayments: number
+    remainingFund: number
+    totalProfit: number
+    flatsSummary: { available: number; booked: number; sold: number }
+    createdAt: Date
+  }> }>(cacheKey)
   if (cached) return cached
 
   let isActiveFilter: boolean | undefined
@@ -257,21 +276,29 @@ export async function getSitesForUser(userId: string, showArchived?: 'true' | 'f
     // Simplified raw SQL query - calculate only essential metrics
     prisma.$queryRaw<Array<{
       siteId: string
-      partnerAllocatedFund: bigint
-      investorIn: bigint
-      investorOut: bigint
-      expensesOut: bigint
-      customerPaymentsIn: bigint
-      totalIn: bigint
-      totalOut: bigint
+      partnerAllocatedFund: Prisma.Decimal
+      investorIn: Prisma.Decimal
+      investorOut: Prisma.Decimal
+      expensesNet: Prisma.Decimal
+      customerPaymentsNet: Prisma.Decimal
+      totalIn: Prisma.Decimal
+      totalOut: Prisma.Decimal
     }>>`
       SELECT 
         p."siteId",
         COALESCE(SUM(CASE WHEN p."movementType" = 'COMPANY_TO_SITE_TRANSFER' AND p."direction" = 'IN' THEN p."amount" ELSE 0 END), 0) as "partnerAllocatedFund",
         COALESCE(SUM(CASE WHEN p."investorTransactionId" IS NOT NULL AND p."direction" = 'IN' THEN p."amount" ELSE 0 END), 0) as "investorIn",
         COALESCE(SUM(CASE WHEN p."investorTransactionId" IS NOT NULL AND p."direction" = 'OUT' THEN p."amount" ELSE 0 END), 0) as "investorOut",
-        COALESCE(SUM(CASE WHEN p."expenseId" IS NOT NULL AND p."direction" = 'OUT' THEN p."amount" ELSE 0 END), 0) as "expensesOut",
-        COALESCE(SUM(CASE WHEN p."customerId" IS NOT NULL AND p."direction" = 'IN' THEN p."amount" ELSE 0 END), 0) as "customerPaymentsIn",
+        COALESCE(SUM(CASE 
+          WHEN p."expenseId" IS NOT NULL AND p."direction" = 'OUT' THEN p."amount"
+          WHEN p."expenseId" IS NOT NULL AND p."direction" = 'IN' THEN -p."amount"
+          ELSE 0
+        END), 0) as "expensesNet",
+        COALESCE(SUM(CASE
+          WHEN p."customerId" IS NOT NULL AND p."direction" = 'IN' THEN p."amount"
+          WHEN p."customerId" IS NOT NULL AND p."direction" = 'OUT' THEN -p."amount"
+          ELSE 0
+        END), 0) as "customerPaymentsNet",
         COALESCE(SUM(CASE WHEN p."direction" = 'IN' THEN p."amount" ELSE 0 END), 0) as "totalIn",
         COALESCE(SUM(CASE WHEN p."direction" = 'OUT' THEN p."amount" ELSE 0 END), 0) as "totalOut"
       FROM "Payment" p
@@ -301,20 +328,20 @@ export async function getSitesForUser(userId: string, showArchived?: 'true' | 'f
   // Create lookup maps
   const fundMetricsMap = new Map(
     fundMetrics.map(m => [m.siteId, {
-      partnerAllocatedFund: Number(m.partnerAllocatedFund),
-      investorAllocatedFund: Number(m.investorIn) - Number(m.investorOut),
-      totalExpenses: Number(m.expensesOut),
-      customerPayments: Number(m.customerPaymentsIn),
-      remainingFund: Number(m.totalIn) - Number(m.totalOut),
+      partnerAllocatedFund: toMoneyNumber(m.partnerAllocatedFund),
+      investorAllocatedFund: toMoneyNumber(m.investorIn) - toMoneyNumber(m.investorOut),
+      totalExpenses: toMoneyNumber(m.expensesNet),
+      customerPayments: toMoneyNumber(m.customerPaymentsNet),
+      remainingFund: toMoneyNumber(m.totalIn) - toMoneyNumber(m.totalOut),
     }])
   )
 
   const expensesBilledMap = new Map(
-    expensesBilled.map(e => [e.siteId, Number(e._sum.amount ?? 0)])
+    expensesBilled.map(e => [e.siteId, toMoneyNumber(e._sum.amount ?? 0)])
   )
 
   const agreementFinancialsMap = new Map(
-    agreementFinancials.map(a => [a.siteId, Number(a._sum.sellingPrice ?? 0)])
+    agreementFinancials.map(a => [a.siteId, toMoneyNumber(a._sum.sellingPrice ?? 0)])
   )
 
   // Create flat status summary map
@@ -383,7 +410,7 @@ export async function getSiteDetailForUser(siteId: string, userId: string) {
   if (!site) return null
 
   const cacheKey = CacheKeys.siteDetail(site.id)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<{ site: unknown }>(cacheKey)
   if (cached) return cached
 
   const [

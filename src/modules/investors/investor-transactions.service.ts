@@ -13,6 +13,8 @@ import { invalidateInvestorCaches, invalidateInvestorDetailCaches } from '../../
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
+import { requireIdempotencyKey } from '../../utils/idempotency.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { getInvestorForUser } from './investor-access.service.js'
 import {
   getInvestorView,
@@ -65,7 +67,7 @@ function getDefaultLedgerNote(
 }
 
 function roundCurrencyAmount(value: number) {
-  return Math.round(value * 100) / 100
+  return toMoneyNumber(value)
 }
 
 async function getEquityProfitShareStatus(
@@ -99,15 +101,15 @@ async function getEquityProfitShareStatus(
     }),
   ])
 
-  const siteProfit = Math.max(Number(agreementFinancials.profitRevenue ?? 0) - Number(expensesResult._sum.amount ?? 0), 0)
+  const siteProfit = Math.max(toMoneyNumber(agreementFinancials.profitRevenue ?? 0) - toMoneyNumber(expensesResult._sum.amount ?? 0), 0)
   const estimatedShare = roundCurrencyAmount(((investor.equityPercentage ?? 0) / 100) * siteProfit)
   const recordedShare = roundCurrencyAmount(
-    profitShareTransactions.reduce((sum, transaction) => sum + Number(transaction.amount), 0),
+    profitShareTransactions.reduce((sum, transaction) => sum + toMoneyNumber(transaction.amount), 0),
   )
   const pendingShare = roundCurrencyAmount(
     profitShareTransactions.reduce((sum, transaction) => {
       const paid = sumLedgerAmountsForDirection(transaction.ledgerEntries, 'OUT')
-      return sum + Math.max(Number(transaction.amount) - paid, 0)
+      return sum + Math.max(toMoneyNumber(transaction.amount) - paid, 0)
     }, 0),
   )
   const availableToRecord = Math.max(roundCurrencyAmount(estimatedShare - recordedShare), 0)
@@ -141,7 +143,7 @@ async function createInvestorTransactionDocumentWithLedger(
     data: {
       investorId: input.investor.id,
       kind: input.kind,
-      amount: input.amount,
+      amount: toDecimal(input.amount),
       note: input.note ?? null,
     },
   })
@@ -156,9 +158,8 @@ async function createInvestorTransactionDocumentWithLedger(
         walletType: ledgerConfig.walletType,
         direction: ledgerConfig.direction,
         movementType: ledgerConfig.movementType,
-        amount: new Prisma.Decimal(input.amountPaid),
-        idempotencyKey:
-          input.idempotencyKey ?? `investor-${input.kind.toLowerCase()}:${transaction.id}:${Date.now()}`,
+        amount: toDecimal(input.amountPaid),
+        idempotencyKey: requireIdempotencyKey(input.idempotencyKey, 'Investor transaction payment'),
         postedAt: input.paymentDate ? new Date(input.paymentDate) : undefined,
         note: input.note ?? getDefaultLedgerNote(input.kind, input.investor.type),
         investorTransactionId: transaction.id,
@@ -349,7 +350,14 @@ export async function getTransactionsForUser(investorId: string, userId: string)
   if (!investor) return null
 
   const cacheKey = CacheKeys.investorTransactions(investorId)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<{
+    transactions: InvestorTransactionView[]
+    summary?: { outstandingPrincipal: number; totalPaid: number }
+    totalInvested: number
+    totalReturned: number
+    interestPaid: number
+    outstandingPrincipal: number
+  }>(cacheKey)
   if (cached) return cached
 
   const view = await getInvestorView(investorId)
@@ -396,7 +404,7 @@ export async function updateTransactionPaymentForUser(
 
   const currentPaid = await getInvestorTransactionPaidTotal(transactionId)
   const newTotal = currentPaid + data.amount
-  if (newTotal > transaction.amount) return { error: 'AMOUNT_EXCEEDS_LIMIT', status: 400 }
+  if (newTotal > toMoneyNumber(transaction.amount)) return { error: 'AMOUNT_EXCEEDS_LIMIT', status: 400 }
 
   const ledgerConfig = resolveLedgerConfig(investor, transaction.kind)
 
@@ -409,8 +417,8 @@ export async function updateTransactionPaymentForUser(
           walletType: ledgerConfig.walletType,
           direction: ledgerConfig.direction,
           movementType: ledgerConfig.movementType,
-          amount: new Prisma.Decimal(data.amount),
-          idempotencyKey: data.idempotencyKey ?? `investor-payment:${transactionId}:${Date.now()}`,
+          amount: toDecimal(data.amount),
+          idempotencyKey: requireIdempotencyKey(data.idempotencyKey, 'Investor payment'),
           note: data.note ?? getDefaultLedgerNote(transaction.kind, investor.type),
           investorTransactionId: transactionId,
         },
@@ -441,7 +449,7 @@ export async function updateTransactionPaymentForUser(
     },
     payment: {
       id: result.payment.id,
-      amount: Number(result.payment.amount),
+      amount: toMoneyNumber(result.payment.amount),
       createdAt: result.payment.postedAt,
     },
   }
@@ -481,7 +489,7 @@ export async function getTransactionPaymentsForUser(
   return {
     payments: payments.map((payment) => ({
       id: payment.id,
-      amount: Number(payment.amount),
+      amount: toMoneyNumber(payment.amount),
       direction: payment.direction,
       movementType: payment.movementType,
       reversalOfPaymentId: payment.reversalOfPaymentId,

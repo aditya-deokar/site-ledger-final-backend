@@ -11,6 +11,7 @@ import type {
   SalaryReminder,
   SalaryReminderStatus,
 } from '@prisma/client'
+import { toMoneyNumber } from '../../utils/money.js'
 
 type EmployeeStatusApi = 'active' | 'inactive' | 'terminated'
 type AttendanceStatusApi = 'present' | 'absent' | 'half_day'
@@ -166,7 +167,7 @@ export function mapEmployee(employee: Employee) {
     designation: employee.designation,
     department: employee.department,
     dateOfJoining: employee.dateOfJoining.toISOString(),
-    salary: employee.salary,
+    salary: toMoneyNumber(employee.salary),
     salaryDate: employee.salaryDate ?? null,
     status: employeeStatusFromDb(employee.status),
     createdAt: employee.createdAt.toISOString(),
@@ -205,7 +206,7 @@ export function mapEmployeeTransaction(transaction: EmployeeTransaction) {
     id: transaction.id,
     employeeId: transaction.employeeId,
     type: employeeTransactionTypeFromDb(transaction.type),
-    amount: transaction.amount,
+    amount: toMoneyNumber(transaction.amount),
     description: transaction.description,
     date: transaction.date.toISOString(),
     paymentMethod: transaction.paymentMethod ? employeePaymentMethodFromDb(transaction.paymentMethod) : null,
@@ -227,7 +228,7 @@ export function mapSalaryReminder(
     employeeName: reminder.employee?.name ?? '',
     month: reminder.month,
     year: reminder.year,
-    salaryAmount: reminder.salaryAmount,
+    salaryAmount: toMoneyNumber(reminder.salaryAmount),
     dueDate: reminder.dueDate.toISOString(),
     status: salaryReminderStatusFromDb(status),
     reminderSent: reminder.reminderSent,

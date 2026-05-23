@@ -1,6 +1,7 @@
 import { prisma } from '../../db/prisma.js'
 import { sumDirectionalLedgerAmounts } from '../../services/customer-ledger.service.js'
 import { calculateInvestorLedgerTotals } from '../../services/investor-ledger.service.js'
+import { toMoneyNumber } from '../../utils/money.js'
 import { mapSiteExpense } from './site-expenses.mapper.js'
 import { getSiteForUser } from './site-access.service.js'
 import {
@@ -177,7 +178,7 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
     const displayName = getFloorDisplayName(floor.floorName, floor.floorNumber)
     const flats = floor.flats.map((flat) => {
       const amountPaid = flat.customer ? sumDirectionalLedgerAmounts(flat.customer.ledgerEntries) : null
-      const remaining = flat.customer ? flat.customer.sellingPrice - amountPaid! : null
+      const remaining = flat.customer ? toMoneyNumber(flat.customer.sellingPrice) - amountPaid! : null
 
       return {
         id: flat.id,
@@ -188,8 +189,8 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
         flatType: flat.flatType as 'CUSTOMER' | 'EXISTING_OWNER',
         customerName: flat.customer?.name ?? null,
         customerType: (flat.customer?.customerType ?? null) as 'CUSTOMER' | 'EXISTING_OWNER' | null,
-        sellingPrice: flat.customer?.sellingPrice ?? null,
-        bookingAmount: flat.customer?.bookingAmount ?? null,
+        sellingPrice: flat.customer ? toMoneyNumber(flat.customer.sellingPrice) : null,
+        bookingAmount: flat.customer ? toMoneyNumber(flat.customer.bookingAmount) : null,
         amountPaid,
         remaining,
       }
@@ -221,10 +222,10 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
       flatStatus: (customer.flat?.status ?? null) as 'BOOKED' | 'SOLD' | 'AVAILABLE' | null,
       floorName: customer.flat?.floor.floorName ?? getFloorDisplayName(null, customer.flat?.floor.floorNumber ?? 0),
       flatDisplayName: getFlatDisplayName(customer.flat?.customFlatId ?? null, customer.flat?.flatNumber ?? null),
-      sellingPrice: customer.sellingPrice,
-      bookingAmount: customer.bookingAmount,
+      sellingPrice: toMoneyNumber(customer.sellingPrice),
+      bookingAmount: toMoneyNumber(customer.bookingAmount),
       amountPaid,
-      remaining: customer.sellingPrice - amountPaid,
+      remaining: toMoneyNumber(customer.sellingPrice) - amountPaid,
       createdAt: customer.createdAt.toISOString(),
     }
   })

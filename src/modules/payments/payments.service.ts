@@ -13,6 +13,7 @@ import {
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys } from '../../config/cache-keys.js'
 import { createLedgerEntry } from '../../services/ledger.service.js'
+import { toMoneyNumber } from '../../utils/money.js'
 import { getReceiptByPaymentId, voidReceiptForPayment } from '../../services/receipt.service.js'
 import { syncInvestorClosedState } from '../../services/investor-ledger.service.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
@@ -168,7 +169,7 @@ async function syncCustomerFlatStatus(payment: ReversiblePaymentRecord, tx: Pris
   }
 
   const amountPaid = await getCustomerPaidTotal(payment.customer.id, tx)
-  const nextStatus = amountPaid >= payment.customer.sellingPrice ? 'SOLD' : 'BOOKED'
+  const nextStatus = amountPaid >= toMoneyNumber(payment.customer.sellingPrice) ? 'SOLD' : 'BOOKED'
 
   await tx.flat.update({
     where: { id: payment.customer.flatId },

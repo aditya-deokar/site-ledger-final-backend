@@ -53,6 +53,7 @@ export const createPartnerSchema = z.object({
   phone: z.string().optional(),
   investmentAmount: z.number().min(0).default(0),
   stakePercentage: z.number().min(0).max(100).default(0),
+  idempotencyKey: z.string().trim().optional(),
 })
 
 export const updatePartnerSchema = z.object({
@@ -61,6 +62,7 @@ export const updatePartnerSchema = z.object({
   phone: z.string().optional(),
   investmentAmount: z.number().min(0).optional(),
   stakePercentage: z.number().min(0).max(100).optional(),
+  idempotencyKey: z.string().trim().optional(),
 })
 
 export const paymentStatusEnum = z.enum(['PENDING', 'PARTIAL', 'COMPLETED'])

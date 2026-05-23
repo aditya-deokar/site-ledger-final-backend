@@ -1,4 +1,5 @@
 import { sumDirectionalLedgerAmounts } from '../../services/customer-ledger.service.js'
+import { toMoneyNumber } from '../../utils/money.js'
 
 type LedgerEntry = {
   amount: number | string | { toString(): string }
@@ -27,8 +28,8 @@ type CustomerForResponse = {
   name: string
   phone: string | null
   email: string | null
-  sellingPrice: number
-  bookingAmount: number
+  sellingPrice: number | string | { toString(): string }
+  bookingAmount: number | string | { toString(): string }
   dealStatus: 'ACTIVE' | 'CANCELLED'
   customerType: string | null
   flatId: string | null
@@ -85,10 +86,10 @@ function mapCustomerCore(customer: CustomerForResponse) {
     name: customer.name,
     phone: customer.phone,
     email: customer.email,
-    sellingPrice: customer.sellingPrice,
-    bookingAmount: customer.bookingAmount,
+    sellingPrice: toMoneyNumber(customer.sellingPrice),
+    bookingAmount: toMoneyNumber(customer.bookingAmount),
     amountPaid,
-    remaining: customer.sellingPrice - amountPaid,
+    remaining: toMoneyNumber(customer.sellingPrice) - amountPaid,
     dealStatus: customer.dealStatus,
     customerType: customer.customerType,
     ...getCustomerFlatState(customer),
@@ -122,8 +123,8 @@ export function mapBookingCustomerResponse(input: {
     name: string
     phone: string | null
     email: string | null
-    sellingPrice: number
-    bookingAmount: number
+    sellingPrice: number | string | { toString(): string }
+    bookingAmount: number | string | { toString(): string }
     dealStatus: 'ACTIVE' | 'CANCELLED'
     customerType: string | null
     flatId: string | null
@@ -154,8 +155,8 @@ export function mapBookingCustomerResponse(input: {
     name: input.customer.name,
     phone: input.customer.phone,
     email: input.customer.email,
-    sellingPrice: input.customer.sellingPrice,
-    bookingAmount: input.customer.bookingAmount,
+    sellingPrice: toMoneyNumber(input.customer.sellingPrice),
+    bookingAmount: toMoneyNumber(input.customer.bookingAmount),
     amountPaid: input.amountPaid,
     remaining: input.remaining,
     dealStatus: input.customer.dealStatus,
@@ -195,8 +196,8 @@ export function mapUpdatedCustomerResponse(input: {
     name: input.customer.name,
     phone: input.customer.phone,
     email: input.customer.email,
-    sellingPrice: input.customer.sellingPrice,
-    bookingAmount: input.customer.bookingAmount,
+    sellingPrice: toMoneyNumber(input.customer.sellingPrice),
+    bookingAmount: toMoneyNumber(input.customer.bookingAmount),
     amountPaid: input.amountPaid,
     remaining: input.remaining,
     dealStatus: input.customer.dealStatus,
@@ -226,7 +227,7 @@ export function mapCustomerPaymentHistoryItem(payment: {
 }) {
   return {
     id: payment.id,
-    amount: Number(payment.amount),
+    amount: toMoneyNumber(payment.amount),
     direction: payment.direction,
     movementType: payment.movementType,
     paymentMode: payment.paymentMode,

@@ -19,6 +19,7 @@ export const createCustomerSchema = z.object({
   email: z.string().email().optional(),
   sellingPrice: z.number().min(0),
   bookingAmount: z.number().min(0),
+  idempotencyKey: z.string().trim().optional(),
   paymentMode: paymentModeSchema.optional(),
   referenceNumber: z.string().trim().optional(),
   customerType: z.enum(['CUSTOMER', 'EXISTING_OWNER']).optional(),
@@ -73,6 +74,7 @@ export const updateCustomerSchema = z.object({
 export const cancelDealSchema = z.object({
   reason: z.string().trim().min(1),
   refundAmount: z.number().min(0),
+  idempotencyKey: z.string().trim().optional(),
 })
 
 export const customerResponseSchema = z.object({

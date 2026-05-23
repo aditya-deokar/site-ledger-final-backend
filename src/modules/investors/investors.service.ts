@@ -49,6 +49,8 @@ export async function getTransactionView(
 export type InvestorDetailView = NonNullable<Awaited<ReturnType<typeof getInvestorView>>>
 export type InvestorView = InvestorDetailView['investor']
 export type InvestorTransactionView = NonNullable<Awaited<ReturnType<typeof getTransactionView>>>
+type InvestorListResponse = { investors: InvestorView[] }
+type InvestorDetailResponse = { investor: InvestorView; transactions: InvestorTransactionView[] }
 
 export async function getInvestorsForUser(
   userId: string,
@@ -59,7 +61,7 @@ export async function getInvestorsForUser(
 
   const search = filters.search?.trim() || undefined
   const cacheKey = `${CacheKeys.investorList(company.id)}:${filters.type ?? 'all'}:${search ? encodeURIComponent(search.toLowerCase()) : 'all'}`
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<InvestorListResponse>(cacheKey)
   if (cached) return cached
 
   const investors = await prisma.investor.findMany({
@@ -154,7 +156,7 @@ export async function getInvestorDetailForUser(investorId: string, userId: strin
   if (!investor) return null
 
   const cacheKey = CacheKeys.investorDetail(investorId)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<InvestorDetailResponse>(cacheKey)
   if (cached) return cached
 
   const view = await getInvestorView(investorId)

@@ -1,8 +1,11 @@
 import bcrypt from 'bcryptjs'
+import { createHash } from 'crypto'
 import jwt from 'jsonwebtoken'
 import { loadEnv } from '../config/env.js'
+import { createLogger } from '../config/logger.js'
 
 const env = loadEnv()
+const log = createLogger('auth-service')
 
 export async function hashPassword(password: string) {
   const salt = await bcrypt.genSalt(12)
@@ -29,21 +32,22 @@ export function verifyRefreshToken(token: string) {
   return jwt.verify(token, env.REFRESH_TOKEN_SECRET)
 }
 
+export function hashOpaqueToken(token: string) {
+  return createHash('sha256').update(token).digest('hex')
+}
+
 export async function verifyRecaptcha(token?: string): Promise<boolean> {
-  const secretKey = process.env.RECAPTCHA_SECRET_KEY;
+  if (!env.RECAPTCHA_ENABLED) {
+    return true
+  }
+
+  const secretKey = env.RECAPTCHA_SECRET_KEY
   if (!secretKey) {
-    console.warn('RECAPTCHA_SECRET_KEY is not set. Skipping verification (unsafe).');
-    return true; // Keys not set -> Fail open
+    log.warn('reCAPTCHA is enabled but RECAPTCHA_SECRET_KEY is missing.')
+    return false
   }
 
-  // If frontend detected an invalid site key, it sends BYPASS
-  if (token === 'BYPASS') {
-    console.warn('Frontend reported invalid site key. Bypassing verification.');
-    return true; 
-  }
-
-  // If key is set but no token is provided, and it's not a bypass -> Block
-  if (!token) return false;
+  if (!token) return false
 
   try {
     const res = await fetch(`https://www.google.com/recaptcha/api/siteverify`, {
@@ -53,27 +57,24 @@ export async function verifyRecaptcha(token?: string): Promise<boolean> {
       },
       body: `secret=${secretKey}&response=${token}`,
     });
-    const data = await res.json();
-    
+    const data = await res.json()
+
     if (data.success) {
       if (data.score !== undefined && data.score < 0.5) {
-        console.warn(`reCAPTCHA v3 score too low: ${data.score}`);
-        return false;
+        log.warn({ score: data.score }, 'reCAPTCHA v3 score too low')
+        return false
       }
-      return true;
+      return true
     }
 
-    // Google returns error-codes if keys are invalid
-    const errorCodes = data['error-codes'] || [];
-    if (errorCodes.includes('invalid-input-secret') || errorCodes.includes('missing-input-secret')) {
-      console.warn('reCAPTCHA secret key is invalid according to Google. Bypassing verification.');
-      return true; // Invalid secret key -> Fail open
+    const errorCodes = data['error-codes'] || []
+    if (errorCodes.length > 0) {
+      log.warn({ errorCodes }, 'reCAPTCHA verification failed')
     }
 
-    // Otherwise, the captcha token itself is invalid (e.g. timeout, duplicate, or bot)
-    return false;
+    return false
   } catch (error) {
-    console.error('reCAPTCHA verification network error:', error);
-    return true; // Network error -> Fail open
+    log.error({ error }, 'reCAPTCHA verification network error')
+    return false
   }
 }

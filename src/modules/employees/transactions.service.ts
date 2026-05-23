@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi'
 import { prisma } from '../../db/prisma.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { getEmployeeForUser } from './employee-access.service.js'
 import {
   employeePaymentMethodToDb,
@@ -30,7 +31,7 @@ export async function createEmployeeTransactionForUser(
     data: {
       employeeId: employee.id,
       type: employeeTransactionTypeToDb(data.type),
-      amount: data.amount,
+      amount: toDecimal(data.amount),
       description: data.description,
       date: data.date,
       paymentMethod: data.paymentMethod ? employeePaymentMethodToDb(data.paymentMethod) : undefined,
@@ -69,13 +70,13 @@ export async function getEmployeeTransactionsForUser(
 
   const totalPaid = transactions
     .filter((transaction) => transaction.status === 'PAID')
-    .reduce((sum, transaction) => sum + transaction.amount, 0)
+    .reduce((sum, transaction) => sum + toMoneyNumber(transaction.amount), 0)
   const totalDeducted = transactions
     .filter((transaction) => transaction.type === 'DEDUCTION')
-    .reduce((sum, transaction) => sum + transaction.amount, 0)
+    .reduce((sum, transaction) => sum + toMoneyNumber(transaction.amount), 0)
   const pendingAmount = transactions
     .filter((transaction) => transaction.status === 'PENDING')
-    .reduce((sum, transaction) => sum + transaction.amount, 0)
+    .reduce((sum, transaction) => sum + toMoneyNumber(transaction.amount), 0)
 
   const startDate = filters.startDate ?? transactions.at(-1)?.date ?? null
   const endDate = filters.endDate ?? transactions[0]?.date ?? null

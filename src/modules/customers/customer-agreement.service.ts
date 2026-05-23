@@ -5,6 +5,7 @@ import { getCustomerPaidTotal } from '../../services/customer-ledger.service.js'
 import { invalidateCustomerCaches } from '../../services/cache-invalidation.js'
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys } from '../../config/cache-keys.js'
+import { addMoneyValues, toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { getCustomerForUser } from './customer-access.service.js'
 
 type AgreementDb = typeof prisma | Prisma.TransactionClient
@@ -49,7 +50,7 @@ type AgreementLineLike = {
 }
 
 function toMoney(value: Prisma.Decimal | number | string | { toString(): string } | null | undefined) {
-  return Math.round(Number(value ?? 0) * 100) / 100
+  return toMoneyNumber(value ?? 0)
 }
 
 function defaultAffectsProfit(type: CustomerAgreementLineType) {
@@ -57,7 +58,7 @@ function defaultAffectsProfit(type: CustomerAgreementLineType) {
 }
 
 function normalizeCurrencyAmount(value: number) {
-  return Math.round(value * 100) / 100
+  return toMoneyNumber(value)
 }
 
 function hasRateBasedCalculation(data: CustomerAgreementLineInput) {
@@ -98,7 +99,10 @@ export function getAgreementLineSignedAmount(line: Pick<AgreementLineLike, 'type
   return line.type === 'DISCOUNT' || line.type === 'CREDIT' ? -amount : amount
 }
 
-export function calculateAgreementTotals(lines: AgreementLineLike[], fallbackPayable = 0): CustomerAgreementTotals {
+export function calculateAgreementTotals(
+  lines: AgreementLineLike[],
+  fallbackPayable: Prisma.Decimal | number | string | { toString(): string } = 0,
+): CustomerAgreementTotals {
   if (lines.length === 0) {
     const value = toMoney(fallbackPayable)
     return {
@@ -138,14 +142,21 @@ export function calculateAgreementTotals(lines: AgreementLineLike[], fallbackPay
     }
   }
 
+  const payableTotal = addMoneyValues(lines.map((line) => getAgreementLineSignedAmount(line)))
+  const profitRevenue = addMoneyValues(
+    lines
+      .filter((line) => line.affectsProfit)
+      .map((line) => getAgreementLineSignedAmount(line)),
+  )
+
   return {
     basePrice: toMoney(totals.basePrice),
     charges: toMoney(totals.charges),
     tax: toMoney(totals.tax),
     discounts: toMoney(totals.discounts),
     credits: toMoney(totals.credits),
-    payableTotal: Math.max(toMoney(totals.payableTotal), 0),
-    profitRevenue: Math.max(toMoney(totals.profitRevenue), 0),
+    payableTotal: Math.max(toMoney(payableTotal), 0),
+    profitRevenue: Math.max(toMoney(profitRevenue), 0),
   }
 }
 
@@ -194,7 +205,7 @@ export async function syncCustomerAgreementPayable(customerId: string, db: Agree
   const totals = await getCustomerAgreementTotals(customerId, db)
   await db.customer.update({
     where: { id: customerId },
-    data: { sellingPrice: totals.payableTotal },
+    data: { sellingPrice: toDecimal(totals.payableTotal) },
   })
 
   return totals
@@ -216,7 +227,7 @@ export async function createBaseAgreementLine(
       siteId: input.siteId ?? null,
       type: 'BASE_PRICE',
       label: 'Base flat price',
-      amount: new Prisma.Decimal(input.amount),
+      amount: toDecimal(input.amount),
       affectsProfit: true,
       note: 'Initial agreement value',
     },
@@ -240,11 +251,11 @@ export async function updateBaseAgreementLine(
   if (existing) {
     return db.customerAgreementLine.update({
       where: { id: existing.id },
-      data: {
-        amount: new Prisma.Decimal(input.amount),
-        companyId: input.companyId,
-        siteId: input.siteId ?? null,
-      },
+        data: {
+          amount: toDecimal(input.amount),
+          companyId: input.companyId,
+          siteId: input.siteId ?? null,
+        },
     })
   }
 
@@ -281,9 +292,9 @@ function normalizeLineInput(data: CustomerAgreementLineInput) {
   return {
     type: data.type,
     label,
-    amount: new Prisma.Decimal(resolveAgreementLineAmount(data)),
+    amount: toDecimal(resolveAgreementLineAmount(data)),
     ratePercent: data.ratePercent ?? null,
-    calculationBase: data.calculationBase !== undefined ? new Prisma.Decimal(data.calculationBase) : null,
+    calculationBase: data.calculationBase !== undefined ? toDecimal(data.calculationBase) : null,
     affectsProfit,
     note: data.note?.trim() || null,
   }

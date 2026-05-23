@@ -6,6 +6,7 @@ import {
   sumLedgerAmountsForDirection,
   type LedgerReadDb,
 } from './ledger-read.service.js'
+import { toMoneyNumber } from '../utils/money.js'
 
 export { getInvestorTransactionPaidTotal } from './ledger-read.service.js'
 
@@ -21,7 +22,7 @@ type LedgerAmountWithPostedAt = LedgerAmountEntry & {
 type InvestorTransactionWithLedger = {
   id: string
   kind: InvestorTransactionKind
-  amount: number
+  amount: Prisma.Decimal | number | string
   note: string | null
   createdAt: Date
   ledgerEntries: LedgerAmountWithPostedAt[]
@@ -32,10 +33,10 @@ function getInvestorTransactionPrimaryDirection(kind: InvestorTransactionKind): 
 }
 
 export function deriveInvestorTransactionPaymentStatus(
-  transactionAmount: number,
+  transactionAmount: Prisma.Decimal | number | string,
   paidTotal: number,
 ): 'PENDING' | 'PARTIAL' | 'COMPLETED' {
-  return derivePaymentStatus(transactionAmount, paidTotal)
+  return derivePaymentStatus(toMoneyNumber(transactionAmount), paidTotal)
 }
 
 export async function getInvestorTransactionRemaining(
@@ -53,17 +54,18 @@ export async function getInvestorTransactionRemaining(
   }
 
   const paidTotal = await getInvestorTransactionPaidTotal(transactionId, db)
-  return transaction.amount - paidTotal
+  return toMoneyNumber(transaction.amount) - paidTotal
 }
 
 export function mapInvestorTransactionLedgerFields(
   kind: InvestorTransactionKind,
-  amount: number,
+  amount: Prisma.Decimal | number | string,
   ledgerEntries: LedgerAmountWithPostedAt[],
 ) {
   const amountPaid = sumLedgerAmountsForDirection(ledgerEntries, getInvestorTransactionPrimaryDirection(kind))
-  const remaining = amount - amountPaid
-  const paymentStatus = deriveInvestorTransactionPaymentStatus(amount, amountPaid)
+  const normalizedAmount = toMoneyNumber(amount)
+  const remaining = normalizedAmount - amountPaid
+  const paymentStatus = deriveInvestorTransactionPaymentStatus(normalizedAmount, amountPaid)
   const paymentDate = ledgerEntries.length > 0 ? ledgerEntries[0].postedAt.toISOString() : null
 
   return {
@@ -153,9 +155,9 @@ export async function getInvestorLedgerSummary(
     }),
   ])
 
-  const principalInTotal = Number(principalInResult._sum.amount ?? 0)
-  const principalOutTotal = Number(principalOutResult._sum.amount ?? 0)
-  const interestTotal = Number(interestResult._sum.amount ?? 0)
+  const principalInTotal = toMoneyNumber(principalInResult._sum.amount ?? 0)
+  const principalOutTotal = toMoneyNumber(principalOutResult._sum.amount ?? 0)
+  const interestTotal = toMoneyNumber(interestResult._sum.amount ?? 0)
 
   return {
     principalInTotal,
@@ -194,7 +196,7 @@ export function mapInvestorTransactionResponse(
   return {
     id: transaction.id,
     kind: transaction.kind,
-    amount: transaction.amount,
+    amount: toMoneyNumber(transaction.amount),
     note: transaction.note,
     amountPaid,
     remaining,

@@ -7,6 +7,8 @@ import { invalidateCustomerCaches } from '../../services/cache-invalidation.js'
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys } from '../../config/cache-keys.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
+import { requireIdempotencyKey } from '../../utils/idempotency.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { getCustomerForUser } from './customer-access.service.js'
 import { mapCustomerPaymentHistoryItem } from './customers.mapper.js'
 
@@ -34,6 +36,7 @@ export async function recordCustomerPaymentForUser(
   const normalizedReferenceNumber = data.referenceNumber?.trim() || undefined
 
   const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const idempotencyKey = requireIdempotencyKey(data.idempotencyKey, 'Customer payment')
     const payment = await createLedgerEntry(
       {
         companyId: company.id,
@@ -41,8 +44,8 @@ export async function recordCustomerPaymentForUser(
         walletType: 'SITE',
         direction: 'IN',
         movementType: 'CUSTOMER_PAYMENT',
-        amount: new Prisma.Decimal(data.amount),
-        idempotencyKey: data.idempotencyKey ?? `customer-payment:${customerId}:${Date.now()}`,
+        amount: toDecimal(data.amount),
+        idempotencyKey,
         note: data.note || 'Installment payment',
         paymentMode: data.paymentMode,
         referenceNumber: normalizedReferenceNumber,
@@ -58,7 +61,7 @@ export async function recordCustomerPaymentForUser(
       select: { sellingPrice: true, flatId: true },
     })
 
-    if (paymentCustomer && amountPaid >= paymentCustomer.sellingPrice && paymentCustomer.flatId) {
+    if (paymentCustomer && amountPaid >= toMoneyNumber(paymentCustomer.sellingPrice) && paymentCustomer.flatId) {
       await tx.flat.update({
         where: { id: paymentCustomer.flatId },
         data: { status: 'SOLD' },
@@ -81,7 +84,7 @@ export async function recordCustomerPaymentForUser(
     },
     payment: {
       id: result.payment.id,
-      amount: Number(result.payment.amount),
+      amount: toMoneyNumber(result.payment.amount),
       paymentMode: result.payment.paymentMode,
       referenceNumber: result.payment.referenceNumber,
       note: result.payment.note,

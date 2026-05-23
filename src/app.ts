@@ -140,6 +140,11 @@ app.doc('/openapi.json', {
         scheme: 'bearer',
         bearerFormat: 'JWT',
       },
+      sessionCookie: {
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'sl_access_token',
+      },
     },
   },
 } as any)

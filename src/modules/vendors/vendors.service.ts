@@ -5,6 +5,7 @@ import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
 import { getVendorExpenseRecords, summarizeVendorRecords } from '../../services/vendor-accounting.service.js'
 import { mapVendorBase, mapVendorDocument, mapVendorListItem } from './vendors.mapper.js'
+import { toDecimal, toMoneyNumber, type MoneyInput } from '../../utils/money.js'
 
 export type VendorServiceError = {
   error: string
@@ -100,12 +101,12 @@ function normalizeVendorWriteInput(data: Partial<VendorInput>) {
     upiId: trimToUndefined(data.upiId) ?? null,
     paymentTermsDays: data.paymentTermsDays ?? null,
     notes: trimToUndefined(data.notes) ?? null,
-    openingBalanceAmount: data.openingBalanceAmount ?? 0,
+    openingBalanceAmount: toDecimal(data.openingBalanceAmount ?? 0),
     openingBalanceDate: toNullableDate(data.openingBalanceDate),
   }
 }
 
-async function buildVendorSummaryMap(vendors: Array<{ id: string; openingBalanceAmount: number }>) {
+async function buildVendorSummaryMap(vendors: Array<{ id: string; openingBalanceAmount: MoneyInput }>) {
   const summaryEntries = await Promise.all(
     vendors.map(async (vendor) => {
       const expenses = await getVendorExpenseRecords(vendor.id)
@@ -181,7 +182,15 @@ export async function getVendorsForUser(userId: string, query: VendorListQuery =
   if (!company) return { error: 'No company found. Create one first.', status: 404 }
 
   const cacheKey = `${CacheKeys.vendorList(company.id)}:${JSON.stringify(query)}`
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<{
+    vendors: ReturnType<typeof mapVendorListItem>[]
+    pagination: {
+      page: number
+      size: number
+      total: number
+      totalPages: number
+    }
+  }>(cacheKey)
   if (cached) return cached
 
   const search = trimToUndefined(query.search)
@@ -234,7 +243,7 @@ export async function getVendorsForUser(userId: string, query: VendorListQuery =
       const summary = summaryMap.get(vendor.id) ?? {
         totalBilled: 0,
         totalPaid: 0,
-        totalOutstanding: vendor.openingBalanceAmount,
+        totalOutstanding: toMoneyNumber(vendor.openingBalanceAmount),
         billCount: 0,
         overdueBillCount: 0,
         paymentCount: 0,

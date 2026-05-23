@@ -1,4 +1,5 @@
 import { mapExpenseLedgerFields } from '../../services/expense-ledger.service.js'
+import { toMoneyNumber } from '../../utils/money.js'
 
 export function mapSiteExpense(expense: {
   id: string
@@ -9,7 +10,7 @@ export function mapSiteExpense(expense: {
   billNumber?: string | null
   billDate?: Date | null
   dueDate?: Date | null
-  amount: number
+  amount: number | string | { toString(): string }
   createdAt: Date
   vendor?: { name: string; type: string } | null
   ledgerEntries: Array<{ amount: number | string | { toString(): string }; postedAt: Date; direction: 'IN' | 'OUT' }>
@@ -27,7 +28,7 @@ export function mapSiteExpense(expense: {
     billNumber: expense.billNumber ?? null,
     billDate: (expense.billDate ?? expense.createdAt).toISOString(),
     dueDate: (expense.dueDate ?? expense.billDate ?? expense.createdAt).toISOString(),
-    amount: expense.amount,
+    amount: toMoneyNumber(expense.amount),
     amountPaid: ledger.amountPaid,
     remaining: ledger.remaining,
     paymentDate: ledger.paymentDate,
@@ -55,7 +56,7 @@ export function mapExpensePayment(payment: {
 }) {
   return {
     id: payment.id,
-    amount: Number(payment.amount),
+    amount: toMoneyNumber(payment.amount),
     direction: payment.direction,
     movementType: payment.movementType,
     reversalOfPaymentId: payment.reversalOfPaymentId ?? null,

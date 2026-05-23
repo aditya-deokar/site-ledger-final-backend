@@ -109,31 +109,38 @@ uploadRoutes.post('/vendor-document', requireJwt, async (c) => {
 })
 
 uploadRoutes.get('/vendor-document', async (c) => {
-  const key = c.req.query('key')
-  if (!key) {
-    return jsonError(c, 'Missing vendor document key.', 400)
-  }
-
-  try {
-    const response = await getVendorDocumentFromS3(key)
-    return new Response(response.body, {
-      status: 200,
-      headers: {
-        'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
-        'Content-Length': response.headers.get('content-length') ?? '',
-        'Content-Type': response.headers.get('content-type') ?? 'application/octet-stream',
-        ETag: response.headers.get('etag') ?? '',
-      },
-    })
-  } catch (error) {
-    if (error instanceof LogoUploadError) {
-      return jsonError(c, error.message, error.status) as any
+  return requireJwt(c, async () => {
+    const auth = c.get('auth')
+    const key = c.req.query('key')
+    if (!key) {
+      return jsonError(c, 'Missing vendor document key.', 400)
     }
 
-    if (error instanceof Error) {
-      return jsonError(c, error.message, 500) as any
+    if (!key.startsWith(`vendor-documents/${auth.userId}/`)) {
+      return jsonError(c, 'Unauthorized', 401)
     }
 
-    return jsonError(c, 'Failed to load vendor document.', 500) as any
-  }
+    try {
+      const response = await getVendorDocumentFromS3(key)
+      return new Response(response.body, {
+        status: 200,
+        headers: {
+          'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
+          'Content-Length': response.headers.get('content-length') ?? '',
+          'Content-Type': response.headers.get('content-type') ?? 'application/octet-stream',
+          ETag: response.headers.get('etag') ?? '',
+        },
+      })
+    } catch (error) {
+      if (error instanceof LogoUploadError) {
+        return jsonError(c, error.message, error.status) as any
+      }
+
+      if (error instanceof Error) {
+        return jsonError(c, error.message, 500) as any
+      }
+
+      return jsonError(c, 'Failed to load vendor document.', 500) as any
+    }
+  }) as any
 })

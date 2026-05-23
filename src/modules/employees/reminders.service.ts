@@ -12,6 +12,7 @@ import {
   mapSalaryReminder,
   salaryReminderStatusToDb,
 } from './employees.mapper.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import type {
   generateSalaryRemindersSchema,
   markReminderPaidSchema,
@@ -38,7 +39,7 @@ function getReminderSummary(reminders: SalaryReminder[], now: Date) {
   const overdueCount = reminders.filter((item) => resolveReminderStatus(item, now) === 'OVERDUE').length
   const totalAmount = reminders
     .filter((item) => resolveReminderStatus(item, now) !== 'PAID')
-    .reduce((sum, item) => sum + item.salaryAmount, 0)
+    .reduce((sum, item) => sum + toMoneyNumber(item.salaryAmount), 0)
 
   return { totalPending, totalAmount, overdueCount }
 }
@@ -69,7 +70,7 @@ async function ensureSalaryRemindersForPeriod(companyId: string, month: number, 
       employeeId: employee.id,
       month,
       year,
-      salaryAmount: employee.salary,
+      salaryAmount: toDecimal(employee.salary),
       dueDate,
       status: 'PENDING',
       reminderSent: false,
@@ -152,7 +153,7 @@ export async function generateSalaryRemindersForUser(
       employeeId: employee.id,
       month: data.month,
       year: data.year,
-      salaryAmount: employee.salary,
+      salaryAmount: toDecimal(employee.salary),
       dueDate,
       status: 'PENDING',
       reminderSent: false,
@@ -218,7 +219,7 @@ export async function markSalaryReminderPaidForUser(
   }
 
   const availableFund = await getCompanyAvailableFund(company.id)
-  if (reminder.salaryAmount > availableFund) {
+  if (toMoneyNumber(reminder.salaryAmount) > availableFund) {
     return { error: 'INSUFFICIENT_FUNDS', status: 400 }
   }
 
@@ -234,7 +235,7 @@ export async function markSalaryReminderPaidForUser(
         walletType: 'COMPANY',
         direction: 'OUT',
         movementType: 'SALARY_PAYMENT',
-        amount: new Prisma.Decimal(reminder.salaryAmount),
+        amount: toDecimal(reminder.salaryAmount),
         idempotencyKey,
         postedAt: paidAt,
         note: description,
@@ -246,7 +247,7 @@ export async function markSalaryReminderPaidForUser(
       data: {
         employeeId: reminder.employee.id,
         type: 'SALARY',
-        amount: reminder.salaryAmount,
+        amount: toDecimal(reminder.salaryAmount),
         description,
         date: paidAt,
         paymentMethod: null,

@@ -13,15 +13,20 @@ import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
 import { createVendorReceiptForPayment } from '../../services/receipt.service.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
+import { requireIdempotencyKey } from '../../utils/idempotency.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { getSiteForUser } from './site-access.service.js'
 import { mapExpensePayment, mapSiteExpense } from './site-expenses.mapper.js'
+
+type SiteExpensesResponse = { expenses: ReturnType<typeof mapSiteExpense>[] }
+type SiteExpenseSummaryResponse = { totalExpenses: number; breakdown: Array<{ type: string; total: number }> }
 
 export async function getExpensesForUser(siteId: string, userId: string) {
   const { site } = await getSiteForUser(siteId, userId)
   if (!site) return null
 
   const cacheKey = CacheKeys.siteExpenseList(site.id)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<SiteExpensesResponse>(cacheKey)
   if (cached) return cached
 
   const expenses = await prisma.expense.findMany({
@@ -49,7 +54,7 @@ export async function getExpensesSummaryForUser(siteId: string, userId: string) 
   if (!site) return null
 
   const cacheKey = CacheKeys.siteExpenseSummary(site.id)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<SiteExpenseSummaryResponse>(cacheKey)
   if (cached) return cached
 
   const [totalExpenses, breakdown] = await Promise.all([
@@ -65,7 +70,7 @@ export async function getExpensesSummaryForUser(siteId: string, userId: string) 
     totalExpenses,
     breakdown: breakdown.map((item) => ({
       type: item.type,
-      total: item._sum.amount ?? 0,
+        total: toMoneyNumber(item._sum.amount ?? 0),
     })),
   }
 
@@ -209,7 +214,7 @@ export async function createExpenseForUser(
         billNumber: type === 'VENDOR' ? billNumber?.trim() || null : null,
         billDate: type === 'VENDOR' ? resolvedBillDate : null,
         dueDate: type === 'VENDOR' ? resolvedDueDate : null,
-        amount,
+        amount: toDecimal(amount),
       },
     })
 
@@ -230,8 +235,8 @@ export async function createExpenseForUser(
         walletType: 'SITE',
         direction: 'OUT',
         movementType: 'EXPENSE_PAYMENT',
-        amount: new Prisma.Decimal(amountPaid),
-        idempotencyKey: idempotencyKey ?? `expense-create:${expense.id}:${Date.now()}`,
+        amount: toDecimal(amountPaid),
+        idempotencyKey: requireIdempotencyKey(idempotencyKey, 'Initial expense payment'),
         postedAt: paymentDate ? new Date(paymentDate) : undefined,
         note: note || 'Initial payment upon recording expense',
         paymentMode,
@@ -254,7 +259,7 @@ export async function createExpenseForUser(
 
     const paidTotal = await getExpensePaidTotal(expense.id, tx)
     const remaining = await getExpenseRemaining(expense.id, tx)
-    const paymentStatus = deriveExpensePaymentStatus(paidTotal, expense.amount)
+    const paymentStatus = deriveExpensePaymentStatus(paidTotal, toMoneyNumber(expense.amount))
     const siteRemainingFund = await getSiteLedgerNetCash(site.id, tx)
 
     return {
@@ -285,7 +290,7 @@ export async function createExpenseForUser(
       billNumber: expense.billNumber,
       billDate: (expense.billDate ?? expense.createdAt).toISOString(),
       dueDate: (expense.dueDate ?? expense.billDate ?? expense.createdAt).toISOString(),
-      amount: expense.amount,
+        amount: toMoneyNumber(expense.amount),
       amountPaid: result.paidTotal,
       remaining: result.remaining,
       paymentDate: result.paymentDate,
@@ -295,7 +300,7 @@ export async function createExpenseForUser(
     payment: result.initialPayment
       ? {
           id: result.initialPayment.id,
-          amount: Number(result.initialPayment.amount),
+          amount: toMoneyNumber(result.initialPayment.amount),
           paymentMode: result.initialPayment.paymentMode,
           referenceNumber: result.initialPayment.referenceNumber,
           createdAt: result.initialPayment.postedAt.toISOString(),
@@ -329,7 +334,7 @@ export async function updateExpensePaymentForUser(
 
   const currentPaid = await getExpensePaidTotal(expenseId)
   const newTotal = currentPaid + data.amount
-  if (newTotal > expense.amount) {
+  if (newTotal > toMoneyNumber(expense.amount)) {
     return { error: 'AMOUNT_EXCEEDS_LIMIT', status: 400 as const }
   }
 
@@ -340,8 +345,8 @@ export async function updateExpensePaymentForUser(
       walletType: 'SITE',
       direction: 'OUT',
       movementType: 'EXPENSE_PAYMENT',
-      amount: new Prisma.Decimal(data.amount),
-      idempotencyKey: data.idempotencyKey ?? `expense-payment:${expenseId}:${Date.now()}`,
+      amount: toDecimal(data.amount),
+      idempotencyKey: requireIdempotencyKey(data.idempotencyKey, 'Expense payment'),
       note: data.note || 'Payment for expense',
       paymentMode: data.paymentMode,
       referenceNumber: data.referenceNumber?.trim() || undefined,
@@ -355,7 +360,7 @@ export async function updateExpensePaymentForUser(
 
     const amountPaid = await getExpensePaidTotal(expenseId, tx)
     const remaining = await getExpenseRemaining(expenseId, tx)
-    const paymentStatus = deriveExpensePaymentStatus(amountPaid, expense.amount)
+    const paymentStatus = deriveExpensePaymentStatus(amountPaid, toMoneyNumber(expense.amount))
 
     return { payment, receipt, amountPaid, remaining, paymentStatus }
   }, LEDGER_TX_OPTIONS)
@@ -374,7 +379,7 @@ export async function updateExpensePaymentForUser(
     },
     payment: {
       id: result.payment.id,
-      amount: Number(result.payment.amount),
+      amount: toMoneyNumber(result.payment.amount),
       paymentMode: result.payment.paymentMode,
       referenceNumber: result.payment.referenceNumber,
       createdAt: result.payment.postedAt.toISOString(),

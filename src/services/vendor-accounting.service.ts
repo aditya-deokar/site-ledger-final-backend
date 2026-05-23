@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../db/prisma.js'
 import { mapExpenseLedgerFields } from './expense-ledger.service.js'
 import { sumLedgerAmountsForDirection, type LedgerReadDb } from './ledger-read.service.js'
+import { toMoneyNumber, type MoneyInput } from '../utils/money.js'
 
 export type VendorExpenseRecord = Prisma.ExpenseGetPayload<{
   include: {
@@ -124,9 +125,10 @@ export async function getVendorExpenseRecords(
 
 export function summarizeVendorRecords(
   expenses: VendorExpenseRecord[],
-  openingBalanceAmount = 0,
+  openingBalanceAmount: MoneyInput = 0,
 ) {
-  const totalBilled = expenses.reduce((sum, expense) => sum + expense.amount, 0)
+  const openingBalance = toMoneyNumber(openingBalanceAmount)
+  const totalBilled = expenses.reduce((sum, expense) => sum + toMoneyNumber(expense.amount), 0)
   const totalPaid = expenses.reduce((sum, expense) => sum + sumLedgerAmountsForDirection(expense.ledgerEntries, 'OUT'), 0)
   const overdueBillCount = expenses.reduce((sum, expense) => {
     const dueDate = expense.dueDate ?? getEffectiveBillDate(expense)
@@ -152,7 +154,7 @@ export function summarizeVendorRecords(
   return {
     totalBilled,
     totalPaid,
-    totalOutstanding: openingBalanceAmount + totalBilled - totalPaid,
+    totalOutstanding: openingBalance + totalBilled - totalPaid,
     billCount: expenses.length,
     overdueBillCount,
     paymentCount,
@@ -171,7 +173,7 @@ function mapVendorBill(expense: VendorExpenseRecord) {
   return {
     id: expense.id,
     siteId: expense.siteId,
-    amount: expense.amount,
+    amount: toMoneyNumber(expense.amount),
     amountPaid: ledger.amountPaid,
     remaining: ledger.remaining,
     paymentDate: ledger.paymentDate,
@@ -198,7 +200,7 @@ export function mapVendorPayments(expenses: VendorExpenseRecord[]) {
       expense.ledgerEntries.map((payment) => ({
         id: payment.id,
         expenseId: expense.id,
-        expenseAmount: expense.amount,
+        expenseAmount: toMoneyNumber(expense.amount),
         amount: Number(payment.amount),
         direction: payment.direction,
         note: payment.note,
@@ -259,7 +261,7 @@ export function mapVendorReceipts(
           vendorGstin: vendor.gstin,
           vendorPan: vendor.pan,
           billNumber: expense.billNumber,
-          billAmount: expense.amount,
+           billAmount: toMoneyNumber(expense.amount),
           billDate: getEffectiveBillDate(expense).toISOString(),
           dueDate: expense.dueDate?.toISOString() ?? null,
           description: expense.description,
@@ -281,14 +283,16 @@ export function buildVendorStatement(
   vendor: {
     id: string
     createdAt: Date
-    openingBalanceAmount: number
+    openingBalanceAmount: MoneyInput
     openingBalanceDate: Date | null
   },
   expenses: VendorExpenseRecord[],
 ) {
   const entries: Array<VendorStatementRow & { sortDate: number; sortOrder: number }> = []
 
-  if (vendor.openingBalanceAmount > 0) {
+  const openingBalanceAmount = toMoneyNumber(vendor.openingBalanceAmount)
+
+  if (openingBalanceAmount > 0) {
     const openingDate = vendor.openingBalanceDate ?? vendor.createdAt
     entries.push({
       id: `opening:${vendor.id}`,
@@ -296,7 +300,7 @@ export function buildVendorStatement(
       referenceId: `opening-balance:${vendor.id}`,
       expenseId: null,
       date: openingDate.toISOString(),
-      billAmount: vendor.openingBalanceAmount,
+      billAmount: openingBalanceAmount,
       paymentAmount: 0,
       balance: 0,
       description: 'Opening balance',
@@ -323,7 +327,7 @@ export function buildVendorStatement(
       referenceId: expense.id,
       expenseId: expense.id,
       date: billDate.toISOString(),
-      billAmount: expense.amount,
+      billAmount: toMoneyNumber(expense.amount),
       paymentAmount: 0,
       balance: 0,
       description: expense.description,
@@ -395,11 +399,11 @@ export function buildVendorStatement(
     }
   })
 
-  const summary = summarizeVendorRecords(expenses, vendor.openingBalanceAmount)
+  const summary = summarizeVendorRecords(expenses, openingBalanceAmount)
 
   return {
     statement,
-    totalBilled: summary.totalBilled + vendor.openingBalanceAmount,
+    totalBilled: summary.totalBilled + openingBalanceAmount,
     totalPaid: summary.totalPaid,
     closingBalance: summary.totalOutstanding,
   }

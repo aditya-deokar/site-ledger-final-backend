@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { mapCompanyWithdrawalLedgerFields } from '../../services/company-withdrawal-ledger.service.js'
 import { sumDirectionalLedgerAmounts } from '../../services/ledger-read.service.js'
+import { toMoneyNumber } from '../../utils/money.js'
 
 export function mapCompanyResponse(company: {
   id: string
@@ -65,7 +66,7 @@ export function mapPartnerResponse(
 export function mapCompanyWithdrawalResponse(
   withdrawal: {
     id: string
-    amount: number
+    amount: Prisma.Decimal | number | string
     note: string | null
     createdAt: Date
     ledgerEntries: Array<{ amount: number | string | { toString(): string }; direction: 'IN' | 'OUT'; postedAt: Date }>
@@ -75,7 +76,7 @@ export function mapCompanyWithdrawalResponse(
 
   return {
     id: withdrawal.id,
-    amount: withdrawal.amount,
+    amount: toMoneyNumber(withdrawal.amount),
     note: withdrawal.note,
     amountPaid: derived.amountPaid,
     remaining: derived.remaining,
@@ -114,7 +115,7 @@ export function mapCompanyActivity(payment: {
     | null
   reversalOfPaymentId?: string | null
 }) {
-  const signedAmount = payment.direction === 'IN' ? Number(payment.amount) : -Number(payment.amount)
+  const signedAmount = payment.direction === 'IN' ? toMoneyNumber(payment.amount) : -toMoneyNumber(payment.amount)
 
   if (payment.companyWithdrawalId) {
     return {
@@ -130,7 +131,7 @@ export function mapCompanyActivity(payment: {
     return {
       id: payment.id,
       type: 'site_fund' as const,
-      amount: Number(payment.amount),
+      amount: toMoneyNumber(payment.amount),
       description: `Fund allocated to ${payment.site?.name ?? 'site'}`,
       date: payment.postedAt.toISOString(),
     }
@@ -140,7 +141,7 @@ export function mapCompanyActivity(payment: {
     return {
       id: payment.id,
       type: 'site_fund' as const,
-      amount: -Number(payment.amount),
+      amount: -toMoneyNumber(payment.amount),
       description: `Fund pulled from ${payment.site?.name ?? 'site'}`,
       date: payment.postedAt.toISOString(),
     }
@@ -169,8 +170,10 @@ export function mapCompanyActivity(payment: {
     return {
       id: payment.id,
       type: 'investor_tx' as const,
-      amount: Number(payment.amount),
-      description: `Capital from ${payment.partner?.name ?? 'Partner'}`,
+      amount: signedAmount,
+      description: payment.direction === 'IN'
+        ? `Capital added by ${payment.partner?.name ?? 'Partner'}`
+        : `Capital adjustment for ${payment.partner?.name ?? 'Partner'}`,
       date: payment.postedAt.toISOString(),
     }
   }
@@ -189,7 +192,7 @@ export function mapCompanyExpenseResponse(expense: {
   type: string
   reason: string | null
   description: string | null
-  amount: number
+  amount: Prisma.Decimal | number | string
   createdAt: Date
   site: { name: string }
   vendor: { name: string } | null
@@ -199,7 +202,7 @@ export function mapCompanyExpenseResponse(expense: {
     type: expense.type,
     reason: expense.reason,
     description: expense.description,
-    amount: expense.amount,
+    amount: toMoneyNumber(expense.amount),
     siteName: expense.site.name,
     vendorName: expense.vendor?.name ?? null,
     createdAt: expense.createdAt.toISOString(),

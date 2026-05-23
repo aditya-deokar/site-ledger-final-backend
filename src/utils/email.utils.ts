@@ -1,8 +1,10 @@
 import nodemailer from 'nodemailer';
 import { loadEnv } from '../config/env.js';
 import { VERIFICATION_CODE_EXPIRY_MINUTES } from '../constants/auth.constants.js';
+import { createLogger } from '../config/logger.js';
 
 const env = loadEnv();
+const log = createLogger('email');
 
 /**
  * Creates a transporter for sending emails when SMTP is configured.
@@ -44,9 +46,9 @@ function isSmtpAuthError(error: unknown) {
 export async function sendVerificationEmail(email: string, code: string) {
   const from = env.SMTP_FROM || env.SMTP_USER || 'noreply@site-ledger.com';
 
-  // If no HOST is provided, log to console for development
+  // In local development without SMTP, log the code instead of failing the flow.
   if (!env.SMTP_HOST) {
-    console.log(`[DEV EMAIL] To: ${email}, Code: ${code}`);
+    log.info({ email, code }, 'DEV EMAIL verification code');
     return;
   }
 
@@ -72,7 +74,7 @@ export async function sendVerificationEmail(email: string, code: string) {
       `,
     });
   } catch (error) {
-    console.error('Failed to send email:', error);
+    log.error({ error, email }, 'Failed to send verification email');
 
     if (isSmtpAuthError(error)) {
       throw new Error(

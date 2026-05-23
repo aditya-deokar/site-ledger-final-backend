@@ -8,6 +8,7 @@ import {
   mapEmployee,
   mapEmployeeDocument,
 } from './employees.mapper.js'
+import { toDecimal } from '../../utils/money.js'
 import type {
   createEmployeeSchema,
   employeeListQuerySchema,
@@ -122,7 +123,7 @@ export async function createEmployeeForUser(userId: string, data: CreateEmployee
     designation: data.designation,
     department: data.department,
     dateOfJoining: data.dateOfJoining,
-    salary: data.salary,
+    salary: toDecimal(data.salary),
     salaryDate: data.salaryDate ?? null,
     status: employeeStatusToDb(data.status ?? 'active'),
   })
@@ -205,7 +206,7 @@ export async function updateEmployeeForUser(
         ...(data.designation !== undefined ? { designation: data.designation } : {}),
         ...(data.department !== undefined ? { department: data.department } : {}),
         ...(data.dateOfJoining !== undefined ? { dateOfJoining: data.dateOfJoining } : {}),
-        ...(data.salary !== undefined ? { salary: data.salary } : {}),
+        ...(data.salary !== undefined ? { salary: toDecimal(data.salary) } : {}),
         ...(data.salaryDate !== undefined ? { salaryDate: data.salaryDate } : {}),
         ...(data.status !== undefined ? { status: employeeStatusToDb(data.status) } : {}),
       },

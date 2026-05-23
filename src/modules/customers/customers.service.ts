@@ -9,6 +9,8 @@ import { invalidateCustomerCaches } from '../../services/cache-invalidation.js'
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
+import { requireIdempotencyKey } from '../../utils/idempotency.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { verifySiteOwnership } from './customer-access.service.js'
 import {
   createBaseAgreementLine,
@@ -38,7 +40,7 @@ type BookingSuccessResult = {
     phone: string | null
     email: string | null
     sellingPrice: number
-    bookingAmount: number
+    bookingAmount: Prisma.Decimal | number | string
     customerType: string
     dealStatus: 'ACTIVE' | 'CANCELLED'
     flatId: string | null
@@ -60,6 +62,19 @@ type BookingSuccessResult = {
 type CancelDealInput = {
   reason: string
   refundAmount: number
+  idempotencyKey?: string
+}
+
+type CompanyCustomerListResponse = {
+  customers: ReturnType<typeof mapCompanyCustomerSummary>[]
+}
+
+type SiteCustomerListResponse = {
+  customers: ReturnType<typeof mapSiteCustomerResponse>[]
+}
+
+type FlatCustomerDetailResponse = {
+  customer: ReturnType<typeof mapFlatCustomerResponse>
 }
 
 export function isCustomerServiceError(result: unknown): result is CustomerServiceError {
@@ -74,7 +89,7 @@ export function isCustomerServiceError(result: unknown): result is CustomerServi
 }
 
 function normalizeCurrencyAmount(value: number) {
-  return Number(value.toFixed(2))
+  return toMoneyNumber(value)
 }
 
 function defaultBookingAgreementAffectsProfit(type: 'CHARGE' | 'TAX' | 'DISCOUNT' | 'CREDIT') {
@@ -128,7 +143,7 @@ export async function getAllCustomersForUser(userId: string, status?: 'BOOKED' |
   if (!company) return { error: 'No company found. Create one first.', status: 404 }
 
   const cacheKey = `${CacheKeys.customerList(company.id)}:${status ?? 'all'}`
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<CompanyCustomerListResponse>(cacheKey)
   if (cached) return cached
 
   const customers = await prisma.customer.findMany({
@@ -164,6 +179,7 @@ export async function bookFlatForUser(
     email?: string
     sellingPrice: number
     bookingAmount: number
+    idempotencyKey?: string
     paymentMode?: 'CASH' | 'CHEQUE' | 'BANK_TRANSFER' | 'UPI'
     referenceNumber?: string
     customerType?: 'CUSTOMER' | 'EXISTING_OWNER'
@@ -193,8 +209,8 @@ export async function bookFlatForUser(
             name: data.name,
             phone: data.phone,
             email: data.email,
-            sellingPrice: data.sellingPrice,
-            bookingAmount: data.bookingAmount,
+            sellingPrice: toDecimal(data.sellingPrice),
+            bookingAmount: toDecimal(data.bookingAmount),
             customerType: forcedCustomerType,
           },
         })
@@ -225,9 +241,9 @@ export async function bookFlatForUser(
                 siteId: site.id,
                 type: line.type,
                 label: line.label.trim(),
-                amount: new Prisma.Decimal(resolvedAmount),
+                amount: toDecimal(resolvedAmount),
                 ratePercent: rateBased ? (line.ratePercent ?? null) : null,
-                calculationBase: calculationBase !== undefined ? new Prisma.Decimal(calculationBase) : null,
+                calculationBase: calculationBase !== undefined ? toDecimal(calculationBase) : null,
                 affectsProfit: line.affectsProfit ?? defaultBookingAgreementAffectsProfit(line.type),
                 note: line.note?.trim() || null,
               },
@@ -239,6 +255,7 @@ export async function bookFlatForUser(
         if (data.bookingAmount > agreementTotals.payableTotal) throw new Error('AMOUNT_EXCEEDS_LIMIT')
 
         if (data.bookingAmount > 0) {
+          const idempotencyKey = requireIdempotencyKey(data.idempotencyKey, 'Booking payment')
           const payment = await createLedgerEntry(
             {
               companyId: company.id,
@@ -246,8 +263,8 @@ export async function bookFlatForUser(
               walletType: 'SITE',
               direction: 'IN',
               movementType: 'CUSTOMER_PAYMENT',
-              amount: new Prisma.Decimal(data.bookingAmount),
-              idempotencyKey: `customer-booking:${customer.id}:${Date.now()}`,
+              amount: toDecimal(data.bookingAmount),
+              idempotencyKey,
               note: 'Initial booking amount',
               paymentMode: data.paymentMode,
               referenceNumber: data.referenceNumber?.trim() || undefined,
@@ -335,7 +352,7 @@ export async function getSiteCustomersForUser(siteId: string, userId: string) {
   if (!site) return { error: 'Site not found', status: 404 }
 
   const cacheKey = CacheKeys.siteCustomers(site.id)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<SiteCustomerListResponse>(cacheKey)
   if (cached) return cached
 
   const customers = await prisma.customer.findMany({
@@ -360,7 +377,7 @@ export async function getFlatCustomerForUser(siteId: string, flatId: string, use
   if (!site) return { error: 'Site not found', status: 404 }
 
   const cacheKey = CacheKeys.flatCustomer(flatId)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<FlatCustomerDetailResponse>(cacheKey)
   if (cached) return cached
 
   const customer = await prisma.customer.findFirst({
@@ -412,7 +429,7 @@ export async function updateCustomerForUser(
       },
     })
 
-    let agreementTotal = customer.sellingPrice
+    let agreementTotal = toMoneyNumber(customer.sellingPrice)
     if (sellingPrice !== undefined) {
       await updateBaseAgreementLine(tx, {
         customerId,
@@ -536,8 +553,8 @@ export async function cancelDealForUser(
             walletType: 'SITE',
             direction: 'OUT',
             movementType: 'CUSTOMER_REFUND',
-            amount: new Prisma.Decimal(refundAmount),
-            idempotencyKey: `customer-cancel:${customerId}:${Date.now()}:refund`,
+            amount: toDecimal(refundAmount),
+            idempotencyKey: requireIdempotencyKey(data.idempotencyKey, 'Customer refund'),
             note: data.reason,
             customerId,
           },
@@ -546,7 +563,7 @@ export async function cancelDealForUser(
 
         refundPayment = {
           id: payment.id,
-          amount: Number(payment.amount),
+          amount: toMoneyNumber(payment.amount),
           direction: 'OUT',
           movementType: 'CUSTOMER_REFUND',
         }

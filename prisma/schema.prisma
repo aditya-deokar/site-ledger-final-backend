@@ -139,7 +139,7 @@ model Vendor {
   upiId               String?
   paymentTermsDays    Int?
   notes               String?
-  openingBalanceAmount Float                    @default(0)
+  openingBalanceAmount Decimal                  @default(0) @db.Decimal(18, 2)
   openingBalanceDate  DateTime?
   isDeleted           Boolean                   @default(false)
   createdAt           DateTime                  @default(now())
@@ -162,7 +162,7 @@ model Expense {
   billNumber      String?
   billDate        DateTime?
   dueDate         DateTime?
-  amount          Float
+  amount          Decimal          @db.Decimal(18, 2)
   isDeleted       Boolean          @default(false)
   createdAt       DateTime         @default(now())
   ledgerEntries   Payment[]        @relation("ExpenseLedgerEntries")
@@ -245,8 +245,8 @@ model Customer {
   phone         String?
   email         String?
   customerType  String    @default("CUSTOMER")
-  sellingPrice  Float
-  bookingAmount Float
+  sellingPrice  Decimal          @db.Decimal(18, 2)
+  bookingAmount Decimal          @db.Decimal(18, 2)
   dealStatus    CustomerDealStatus @default(ACTIVE)
   cancelledAt   DateTime?
   cancellationReason String?
@@ -314,7 +314,7 @@ model InvestorTransaction {
   id            String                  @id @default(cuid())
   investorId    String
   kind          InvestorTransactionKind
-  amount        Float
+  amount        Decimal                   @db.Decimal(18, 2)
   note          String?
   isDeleted     Boolean                 @default(false)
   createdAt     DateTime                @default(now())
@@ -325,7 +325,7 @@ model InvestorTransaction {
 model CompanyWithdrawal {
   id            String    @id @default(cuid())
   companyId     String
-  amount        Float
+  amount        Decimal          @db.Decimal(18, 2)
   note          String?
   isDeleted     Boolean   @default(false)
   createdAt     DateTime  @default(now())
@@ -408,7 +408,7 @@ model Employee {
   designation   String
   department    String
   dateOfJoining DateTime
-  salary        Float
+  salary        Decimal               @db.Decimal(18, 2)
   salaryDate    Int?
   status        EmployeeStatus        @default(ACTIVE)
   isDeleted     Boolean               @default(false)
@@ -458,7 +458,7 @@ model EmployeeTransaction {
   id            String                    @id @default(cuid())
   employeeId    String
   type          EmployeeTransactionType
-  amount        Float
+  amount        Decimal                   @db.Decimal(18, 2)
   description   String
   date          DateTime
   paymentMethod EmployeePaymentMethod?
@@ -476,7 +476,7 @@ model SalaryReminder {
   employeeId   String
   month        Int
   year         Int
-  salaryAmount Float
+  salaryAmount Decimal             @db.Decimal(18, 2)
   dueDate      DateTime
   status       SalaryReminderStatus @default(PENDING)
   reminderSent Boolean             @default(false)

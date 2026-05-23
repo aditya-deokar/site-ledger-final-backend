@@ -5,14 +5,15 @@ import {
   sumLedgerAmountsForDirection,
   type LedgerReadDb,
 } from './ledger-read.service.js'
+import { toMoneyNumber } from '../utils/money.js'
 
 export { getCompanyWithdrawalPaidTotal } from './ledger-read.service.js'
 
 export function deriveCompanyWithdrawalPaymentStatus(
-  amount: number,
+  amount: number | string | { toString(): string },
   paidTotal: number,
 ): 'PENDING' | 'PARTIAL' | 'COMPLETED' {
-  return derivePaymentStatus(amount, paidTotal)
+  return derivePaymentStatus(toMoneyNumber(amount), paidTotal)
 }
 
 export async function getCompanyWithdrawalRemaining(
@@ -30,16 +31,17 @@ export async function getCompanyWithdrawalRemaining(
   }
 
   const paidTotal = await getCompanyWithdrawalPaidTotal(withdrawalId, db)
-  return withdrawal.amount - paidTotal
+  return toMoneyNumber(withdrawal.amount) - paidTotal
 }
 
 export function mapCompanyWithdrawalLedgerFields(
-  amount: number,
+  amount: number | string | { toString(): string },
   ledgerEntries: Array<{ amount: number | string | { toString(): string }; postedAt: Date; direction: 'IN' | 'OUT' }>,
 ) {
   const amountPaid = sumLedgerAmountsForDirection(ledgerEntries, 'OUT')
-  const remaining = amount - amountPaid
-  const paymentStatus = deriveCompanyWithdrawalPaymentStatus(amount, amountPaid)
+  const normalizedAmount = toMoneyNumber(amount)
+  const remaining = normalizedAmount - amountPaid
+  const paymentStatus = deriveCompanyWithdrawalPaymentStatus(normalizedAmount, amountPaid)
   const paymentDate = ledgerEntries.length > 0 ? ledgerEntries[0].postedAt.toISOString() : null
 
   return {

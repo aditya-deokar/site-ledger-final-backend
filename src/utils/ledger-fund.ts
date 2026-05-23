@@ -2,6 +2,7 @@ import { prisma } from '../db/prisma.js'
 import { cacheService } from '../services/cache.service.js'
 import { getCompanyBalance, getSiteBalance } from '../services/ledger-read.service.js'
 import { CacheKeys, CacheTTL } from '../config/cache-keys.js'
+import { toMoneyNumber } from './money.js'
 
 async function getLedgerWalletBalance(
   where: Parameters<typeof prisma.payment.aggregate>[0]['where'],
@@ -17,7 +18,7 @@ async function getLedgerWalletBalance(
     }),
   ])
 
-  return Number(incoming._sum.amount ?? 0) - Number(outgoing._sum.amount ?? 0)
+  return toMoneyNumber(incoming._sum.amount ?? 0) - toMoneyNumber(outgoing._sum.amount ?? 0)
 }
 
 async function getNetDocumentTotal(
@@ -226,7 +227,7 @@ export async function getSiteTotalExpensesBilled(siteId: string): Promise<number
     _sum: { amount: true },
   })
 
-  return result._sum.amount ?? 0
+  return toMoneyNumber(result._sum.amount ?? 0)
 }
 
 export async function getSiteCustomerPayments(siteId: string): Promise<number> {

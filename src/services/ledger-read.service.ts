@@ -1,5 +1,6 @@
 import { Prisma, type Direction } from '@prisma/client'
 import { prisma } from '../db/prisma.js'
+import { addMoneyValues, subtractMoneyValues, toDecimal, toMoneyNumber } from '../utils/money.js'
 
 export type LedgerReadDb = Prisma.TransactionClient | typeof prisma
 
@@ -12,14 +13,13 @@ export type DirectionalLedgerAmountEntry = LedgerAmountEntry & {
 }
 
 export function sumLedgerAmounts(entries: LedgerAmountEntry[]): number {
-  return entries.reduce((sum, entry) => sum + Number(entry.amount), 0)
+  return toMoneyNumber(addMoneyValues(entries.map((entry) => entry.amount)))
 }
 
 export function sumDirectionalLedgerAmounts(entries: DirectionalLedgerAmountEntry[]): number {
-  return entries.reduce((sum, entry) => {
-    const amount = Number(entry.amount)
-    return sum + (entry.direction === 'IN' ? amount : -amount)
-  }, 0)
+  const incoming = addMoneyValues(entries.filter((entry) => entry.direction === 'IN').map((entry) => entry.amount))
+  const outgoing = addMoneyValues(entries.filter((entry) => entry.direction === 'OUT').map((entry) => entry.amount))
+  return toMoneyNumber(subtractMoneyValues(incoming, outgoing))
 }
 
 export function sumLedgerAmountsForDirection(
@@ -34,7 +34,7 @@ export function derivePaymentStatus(
   amount: number,
   paidTotal: number,
 ): 'PENDING' | 'PARTIAL' | 'COMPLETED' {
-  const normalizedAmount = Math.abs(amount)
+  const normalizedAmount = toMoneyNumber(toDecimal(amount).abs())
 
   if (paidTotal <= 0) return 'PENDING'
   if (paidTotal >= normalizedAmount) return 'COMPLETED'
@@ -50,7 +50,7 @@ async function getPaymentTotal(
     _sum: { amount: true },
   })
 
-  return Number(result._sum.amount ?? 0)
+  return toMoneyNumber(result._sum.amount ?? 0)
 }
 
 async function getDirectionalPaymentTotal(

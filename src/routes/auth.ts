@@ -3,6 +3,7 @@ import type { AuthContext } from '../types/auth.js'
 import { prisma } from '../db/prisma.js'
 import {
   hashPassword,
+  hashOpaqueToken,
   signAccessToken,
   signRefreshToken,
   verifyPassword,
@@ -18,12 +19,31 @@ import { jsonError, jsonOk } from '../utils/response.js'
 import { getPasswordValidationMessage } from '../utils/password-policy.js'
 import { randomBytes } from 'crypto'
 import { loadEnv } from '../config/env.js'
+import { createLogger } from '../config/logger.js'
+import {
+  clearPasswordResetCookie,
+  clearSessionCookies,
+  getPasswordResetCookie,
+  getRefreshTokenCookie,
+  setPasswordResetCookie,
+  setSessionCookies,
+} from '../utils/auth-cookies.js'
 
 import { VerificationService } from '../services/verification.service.js'
 import { VerificationType } from '@prisma/client'
+import { createRateLimitMiddleware } from '../middlewares/rate-limit.js'
 
 export const authRoutes = new OpenAPIHono<{ Variables: AuthContext['Variables'] }>()
 const env = loadEnv()
+const log = createLogger('auth-routes')
+
+authRoutes.use('/signin', createRateLimitMiddleware({ keyPrefix: 'auth-signin', limit: 10, windowMs: 15 * 60 * 1000 }))
+authRoutes.use('/signup', createRateLimitMiddleware({ keyPrefix: 'auth-signup', limit: 5, windowMs: 15 * 60 * 1000 }))
+authRoutes.use('/signup/verify', createRateLimitMiddleware({ keyPrefix: 'auth-signup-verify', limit: 8, windowMs: 15 * 60 * 1000 }))
+authRoutes.use('/forgot-password', createRateLimitMiddleware({ keyPrefix: 'auth-forgot-password', limit: 5, windowMs: 15 * 60 * 1000 }))
+authRoutes.use('/forgot-password/verify', createRateLimitMiddleware({ keyPrefix: 'auth-forgot-password-verify', limit: 8, windowMs: 15 * 60 * 1000 }))
+authRoutes.use('/reset-password', createRateLimitMiddleware({ keyPrefix: 'auth-reset-password', limit: 8, windowMs: 15 * 60 * 1000 }))
+authRoutes.use('/refresh', createRateLimitMiddleware({ keyPrefix: 'auth-refresh', limit: 20, windowMs: 15 * 60 * 1000 }))
 
 const getValidationErrorMessage = (error: z.ZodError<unknown>, fallback = 'Invalid request body') =>
   error.issues[0]?.message || fallback
@@ -42,12 +62,23 @@ const signInSchema = z.object({
   recaptchaToken: z.string().optional(),
 })
 
+const forgotPasswordSchema = z.object({
+  email: z.string().email(),
+  recaptchaToken: z.string().optional(),
+})
+
+const verifyResetCodeSchema = z.object({
+  email: z.string().email(),
+  code: z.string().length(VERIFICATION_CODE_LENGTH),
+  recaptchaToken: z.string().optional(),
+})
+
 const resetPasswordBodySchema = z.object({
-  token: z.string().min(1, 'Reset token is required.'),
+  token: z.string().min(1, 'Reset token is required.').optional(),
   newPassword: z.string().min(1, 'Password is required.'),
 })
 
-const signUpResponseSchema = z.object({
+const sessionResponseSchema = z.object({
   ok: z.literal(true),
   data: z.object({
     user: z.object({
@@ -129,10 +160,10 @@ authRoutes.openapi(signUpRoute, async (c) => {
   }
 
   try {
-    // const isHuman = await verifyRecaptcha(recaptchaToken)
-    // if (!isHuman) {
-    //   return jsonError(c, 'Invalid captcha. Please try again.', 400) as any
-    // }
+    const isHuman = await verifyRecaptcha(recaptchaToken)
+    if (!isHuman) {
+      return jsonError(c, 'Invalid captcha. Please try again.', 400) as any
+    }
 
     const existing = await prisma.user.findUnique({
       where: { email },
@@ -185,7 +216,7 @@ const verifySignUpRoute = createRoute({
     201: {
       content: {
         'application/json': {
-          schema: signUpResponseSchema,
+          schema: sessionResponseSchema,
         },
       },
       description: 'User registered successfully',
@@ -238,8 +269,10 @@ authRoutes.openapi(verifySignUpRoute, async (c) => {
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { refreshToken },
+      data: { refreshToken: hashOpaqueToken(refreshToken) },
     })
+
+    setSessionCookies(c, accessToken, refreshToken)
 
     // Cleanup code
     await VerificationService.cleanup(email, VerificationType.SIGNUP)
@@ -247,8 +280,6 @@ authRoutes.openapi(verifySignUpRoute, async (c) => {
     return jsonOk(
       c,
       {
-        accessToken,
-        refreshToken,
         user: {
           id: user.id,
           email: user.email,
@@ -282,7 +313,7 @@ const signInRoute = createRoute({
   path: '/signin',
   tags: ['Auth'],
   summary: 'Sign in',
-  description: 'Authenticate with email and password. Returns access and refresh tokens.',
+  description: 'Authenticate with email and password. Starts a secure cookie-based session.',
   request: {
     body: {
       content: {
@@ -299,8 +330,13 @@ const signInRoute = createRoute({
           schema: z.object({
             ok: z.literal(true),
             data: z.object({
-              accessToken: z.string(),
-              refreshToken: z.string(),
+              user: z.object({
+                id: z.string(),
+                email: z.string().email(),
+                firstName: z.string().nullable().optional(),
+                lastName: z.string().nullable().optional(),
+                createdAt: z.string().datetime(),
+              }),
             }),
           }),
         },
@@ -327,10 +363,10 @@ authRoutes.openapi(signInRoute, async (c) => {
   }
 
   try {
-    // const isHuman = await verifyRecaptcha(parsed.data.recaptchaToken)
-    // if (!isHuman) {
-    //   return jsonError(c, 'Invalid captcha. Please try again.', 400) as any
-    // }
+    const isHuman = await verifyRecaptcha(parsed.data.recaptchaToken)
+    if (!isHuman) {
+      return jsonError(c, 'Invalid captcha. Please try again.', 400) as any
+    }
 
     const user = await prisma.user.findUnique({
       where: { email: parsed.data.email },
@@ -350,12 +386,12 @@ authRoutes.openapi(signInRoute, async (c) => {
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { refreshToken },
+      data: { refreshToken: hashOpaqueToken(refreshToken) },
     })
 
+    setSessionCookies(c, accessToken, refreshToken)
+
     return jsonOk(c, {
-      accessToken,
-      refreshToken,
       user: {
         id: user.id,
         email: user.email,
@@ -365,7 +401,7 @@ authRoutes.openapi(signInRoute, async (c) => {
       },
     }) as any
   } catch (error) {
-    console.error('SignIn Error:', error)
+    log.error({ error }, 'Sign in failed unexpectedly')
     return jsonError(c, 'An error occurred while connecting to the database. Please try again.', 500) as any
   }
 })
@@ -376,13 +412,13 @@ const refreshRoute = createRoute({
   path: '/refresh',
   tags: ['Auth'],
   summary: 'Refresh access token',
-  description: 'Exchange a valid refresh token for a new access token.',
+  description: 'Exchange a valid refresh token for a renewed secure cookie-based session.',
   request: {
     body: {
       content: {
         'application/json': {
           schema: z.object({
-            refreshToken: z.string(),
+            refreshToken: z.string().optional(),
           }),
         },
       },
@@ -395,8 +431,7 @@ const refreshRoute = createRoute({
           schema: z.object({
             ok: z.literal(true),
             data: z.object({
-              accessToken: z.string(),
-              refreshToken: z.string(),
+              refreshed: z.literal(true),
             }),
           }),
         },
@@ -416,19 +451,20 @@ const refreshRoute = createRoute({
 
 authRoutes.openapi(refreshRoute, async (c) => {
   const body = await c.req.json().catch(() => null)
-  const parsed = z.object({ refreshToken: z.string() }).safeParse(body)
-
-  if (!parsed.success) {
-    return jsonError(c, getValidationErrorMessage(parsed.error, 'Refresh token required'), 400) as any
-  }
+  const parsed = z.object({ refreshToken: z.string().optional() }).safeParse(body)
 
   try {
-    const payload = verifyRefreshToken(parsed.data.refreshToken) as { sub: string }
+    const refreshToken = parsed.success ? (parsed.data.refreshToken ?? getRefreshTokenCookie(c)) : getRefreshTokenCookie(c)
+    if (!refreshToken) {
+      return jsonError(c, 'Refresh token required', 400) as any
+    }
+
+    const payload = verifyRefreshToken(refreshToken) as { sub: string }
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
     })
 
-    if (!user || user.refreshToken !== parsed.data.refreshToken) {
+    if (!user || user.refreshToken !== hashOpaqueToken(refreshToken)) {
       return jsonError(c, 'Invalid refresh token', 401) as any
     }
 
@@ -437,11 +473,14 @@ authRoutes.openapi(refreshRoute, async (c) => {
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { refreshToken: newRefreshToken },
+      data: { refreshToken: hashOpaqueToken(newRefreshToken) },
     })
 
-    return jsonOk(c, { accessToken, refreshToken: newRefreshToken }) as any
+    setSessionCookies(c, accessToken, newRefreshToken)
+
+    return jsonOk(c, { refreshed: true }) as any
   } catch {
+    clearSessionCookies(c)
     return jsonError(c, 'Invalid or expired refresh token', 401) as any
   }
 })
@@ -530,6 +569,8 @@ authRoutes.openapi(logoutRoute, async (c) => {
       data: { refreshToken: null },
     })
 
+    clearSessionCookies(c)
+
     return jsonOk(c, { message: 'Logged out successfully' }) as any
   }) as any
 })
@@ -549,7 +590,7 @@ const forgotPasswordRoute = createRoute({
     body: {
       content: {
         'application/json': {
-          schema: z.object({ email: z.string().email() }),
+          schema: forgotPasswordSchema,
         },
       },
     },
@@ -577,11 +618,20 @@ const forgotPasswordRoute = createRoute({
 
 authRoutes.openapi(forgotPasswordRoute, async (c) => {
   const body = await c.req.json().catch(() => null)
-  const parsed = z.object({ email: z.string().email() }).safeParse(body)
+  const parsed = forgotPasswordSchema.safeParse(body)
   if (!parsed.success) return jsonError(c, getValidationErrorMessage(parsed.error), 400) as any
 
+  const isHuman = await verifyRecaptcha(parsed.data.recaptchaToken)
+  if (!isHuman) {
+    return jsonError(c, 'Invalid captcha. Please try again.', 400) as any
+  }
+
   const user = await prisma.user.findUnique({ where: { email: parsed.data.email } })
-  if (!user) return jsonError(c, 'No account found with that email', 404) as any
+  if (!user) {
+    return jsonOk(c, {
+      message: 'If the account exists, a 6-digit password reset code has been sent.',
+    }) as any
+  }
 
   const resetToken = randomBytes(32).toString('hex')
   const expiry = new Date(Date.now() + 60 * 60 * 1000) // 1 hour
@@ -604,14 +654,13 @@ const verifyResetCodeRoute = createRoute({
   path: '/forgot-password/verify',
   tags: ['Auth'],
   summary: 'Verify reset code',
-  description: 'Verifies the 6-digit code and returns a secure reset token.',
+  description: 'Verifies the 6-digit code and starts a short-lived password reset session.',
   request: {
     body: {
       content: {
         'application/json': {
           schema: z.object({
-            email: z.string().email(),
-            code: z.string().length(VERIFICATION_CODE_LENGTH),
+            ...verifyResetCodeSchema.shape,
           }),
         },
       },
@@ -624,12 +673,12 @@ const verifyResetCodeRoute = createRoute({
           schema: z.object({
             ok: z.literal(true),
             data: z.object({
-              resetToken: z.string(),
+              verified: z.literal(true),
             }),
           }),
         },
       },
-      description: 'Code verified, token returned',
+      description: 'Code verified successfully',
     },
     400: {
       content: { 'application/json': { schema: errorResponseSchema } },
@@ -640,16 +689,18 @@ const verifyResetCodeRoute = createRoute({
 
 authRoutes.openapi(verifyResetCodeRoute, async (c) => {
   const body = await c.req.json().catch(() => null)
-  const parsed = z.object({
-    email: z.string().email(),
-    code: z.string().length(VERIFICATION_CODE_LENGTH),
-  }).safeParse(body)
+  const parsed = verifyResetCodeSchema.safeParse(body)
 
   if (!parsed.success) return jsonError(c, getValidationErrorMessage(parsed.error), 400) as any
 
-  const { email, code } = parsed.data
+  const { email, code, recaptchaToken } = parsed.data
 
   try {
+    const isHuman = await verifyRecaptcha(recaptchaToken)
+    if (!isHuman) {
+      return jsonError(c, 'Invalid captcha. Please try again.', 400) as any
+    }
+
     const verification = await VerificationService.verifyCode(email, code, VerificationType.PASSWORD_RESET)
     
     if (!verification.success) {
@@ -659,18 +710,21 @@ authRoutes.openapi(verifyResetCodeRoute, async (c) => {
     const { resetToken, expiry } = verification.payload as any
 
     // Update user with the token so they can proceed to reset-password page
-    await prisma.user.update({
-      where: { email },
-      data: {
-        passwordResetToken: resetToken,
-        passwordResetExpiry: expiry,
-      },
-    })
+     await prisma.user.update({
+       where: { email },
+       data: {
+         passwordResetToken: hashOpaqueToken(resetToken),
+         passwordResetExpiry: expiry,
+       },
+     })
 
-    // Cleanup code
-    await VerificationService.cleanup(email, VerificationType.PASSWORD_RESET)
+     const maxAgeSeconds = Math.max(1, Math.floor((new Date(expiry).getTime() - Date.now()) / 1000))
+     setPasswordResetCookie(c, resetToken, maxAgeSeconds)
 
-    return jsonOk(c, { resetToken }) as any
+     // Cleanup code
+     await VerificationService.cleanup(email, VerificationType.PASSWORD_RESET)
+
+     return jsonOk(c, { verified: true }) as any
   } catch (err) {
     return jsonError(c, 'Failed to verify reset code', 500) as any
   }
@@ -717,16 +771,21 @@ authRoutes.openapi(resetPasswordRoute, async (c) => {
   const parsed = resetPasswordBodySchema.safeParse(body)
   if (!parsed.success) return jsonError(c, getValidationErrorMessage(parsed.error), 400) as any
 
-  const { token, newPassword } = parsed.data
+  const token = parsed.data.token ?? getPasswordResetCookie(c)
+  const { newPassword } = parsed.data
   const passwordError = getPasswordValidationMessage(newPassword)
 
   if (passwordError) {
     return jsonError(c, passwordError, 400) as any
   }
 
+  if (!token) {
+    return jsonError(c, 'Reset session expired. Request a new password reset code.', 400) as any
+  }
+
   const user = await prisma.user.findFirst({
     where: {
-      passwordResetToken: token,
+      passwordResetToken: hashOpaqueToken(token),
       passwordResetExpiry: { gt: new Date() },
     },
   })
@@ -741,8 +800,12 @@ authRoutes.openapi(resetPasswordRoute, async (c) => {
       passwordHash,
       passwordResetToken: null,
       passwordResetExpiry: null,
+      refreshToken: null,
     },
   })
+
+  clearPasswordResetCookie(c)
+  clearSessionCookies(c)
 
   return jsonOk(c, { message: 'Password reset successfully. You can now sign in.' }) as any
 })

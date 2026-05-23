@@ -1,3 +1,5 @@
+import { toMoneyNumber, type MoneyInput } from '../../utils/money.js'
+
 type VendorLike = {
   id: string
   name: string
@@ -16,7 +18,7 @@ type VendorLike = {
   upiId: string | null
   paymentTermsDays: number | null
   notes: string | null
-  openingBalanceAmount: number
+  openingBalanceAmount: MoneyInput
   openingBalanceDate: Date | null
   createdAt: Date
   updatedAt: Date
@@ -73,7 +75,7 @@ export function mapVendorBase(vendor: VendorLike) {
     upiId: vendor.upiId,
     paymentTermsDays: vendor.paymentTermsDays,
     notes: vendor.notes,
-    openingBalanceAmount: vendor.openingBalanceAmount,
+    openingBalanceAmount: toMoneyNumber(vendor.openingBalanceAmount),
     openingBalanceDate: vendor.openingBalanceDate?.toISOString() ?? null,
     createdAt: vendor.createdAt.toISOString(),
     updatedAt: vendor.updatedAt.toISOString(),
