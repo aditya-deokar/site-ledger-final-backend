@@ -11,6 +11,7 @@ RUN npm install
 COPY ./src ./src
 COPY ./prisma ./prisma
 COPY tsconfig.json ./
+COPY prisma.config.ts ./
 
 # Generate Prisma client and build the app
 RUN npx prisma generate
@@ -29,6 +30,7 @@ COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/prisma.config.ts ./
 
 EXPOSE 5000
 
