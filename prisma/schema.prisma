@@ -8,17 +8,18 @@ datasource db {
 }
 
 model User {
-  id                  String    @id @default(cuid())
-  email               String    @unique
+  id                  String     @id @default(cuid())
+  email               String     @unique
   passwordHash        String
   firstName           String?
   lastName            String?
   refreshToken        String?
   passwordResetToken  String?
   passwordResetExpiry DateTime?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
   company             Company?
+  documents           Document[]
 }
 
 model VerificationCode {
@@ -39,35 +40,36 @@ enum VerificationType {
 }
 
 model Company {
-  id                 String              @id @default(cuid())
-  name               String
-  tradeName          String?
-  address            String?
-  phone              String?
-  email              String?
-  gstin              String?
-  pan                String?
-  tan                String?
-  cin                String?
-  reraNumber         String?
-  msmeUdyamNumber    String?
-  epfNumber          String?
-  esicNumber         String?
-  bocwNumber         String?
-  logo               String?
-  receiptSettings    Json?               @db.JsonB
-  createdBy          String              @unique
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
-  owner              User                @relation(fields: [createdBy], references: [id])
-  withdrawals        CompanyWithdrawal[]
-  customers          Customer[]
-  investors          Investor[]
-  partners           Partner[]
-  payments           Payment[]
-  sites              Site[]
-  vendors            Vendor[]
-  employees          Employee[]
+  id              String              @id @default(cuid())
+  name            String
+  tradeName       String?
+  address         String?
+  phone           String?
+  email           String?
+  gstin           String?
+  pan             String?
+  tan             String?
+  cin             String?
+  reraNumber      String?
+  msmeUdyamNumber String?
+  epfNumber       String?
+  esicNumber      String?
+  bocwNumber      String?
+  logo            String?
+  receiptSettings Json?               @db.JsonB
+  createdBy       String              @unique
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  owner           User                @relation(fields: [createdBy], references: [id])
+  withdrawals     CompanyWithdrawal[]
+  customers       Customer[]
+  investors       Investor[]
+  partners        Partner[]
+  payments        Payment[]
+  sites           Site[]
+  vendors         Vendor[]
+  employees       Employee[]
+  documents       Document[]
 }
 
 model Partner {
@@ -84,26 +86,27 @@ model Partner {
 }
 
 model Site {
-  id          String     @id @default(cuid())
-  companyId   String
-  name        String
-  address     String
-  projectType String     @default("NEW_CONSTRUCTION")
-  totalFloors Int?
-  totalFlats  Int?
-  slug        String     @unique
-  isActive    Boolean    @default(true)
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
-  customers   Customer[]
-  expenses    Expense[]
-  floors      Floor[]
-  wings       Wing[]
-  investors   Investor[]
-  payments    Payment[]
+  id                String                 @id @default(cuid())
+  companyId         String
+  name              String
+  address           String
+  projectType       String                 @default("NEW_CONSTRUCTION")
+  totalFloors       Int?
+  totalFlats        Int?
+  slug              String                 @unique
+  isActive          Boolean                @default(true)
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  customers         Customer[]
+  expenses          Expense[]
+  floors            Floor[]
+  wings             Wing[]
+  investors         Investor[]
+  payments          Payment[]
   vendorAssignments VendorSiteAssignment[]
   vendorDocuments   VendorDocument[]
-  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company           Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  documents         Document[]
 }
 
 model Wing {
@@ -121,33 +124,34 @@ model Wing {
 }
 
 model Vendor {
-  id                  String                    @id @default(cuid())
-  companyId           String
-  name                String
-  type                String
-  status              VendorStatus             @default(ACTIVE)
-  contactPersonName   String?
-  phone               String?
-  email               String?
-  address             String?
-  gstin               String?
-  pan                 String?
-  bankAccountName     String?
-  bankName            String?
-  accountNumber       String?
-  ifscCode            String?
-  upiId               String?
-  paymentTermsDays    Int?
-  notes               String?
-  openingBalanceAmount Decimal                  @default(0) @db.Decimal(18, 2)
-  openingBalanceDate  DateTime?
-  isDeleted           Boolean                   @default(false)
-  createdAt           DateTime                  @default(now())
-  updatedAt           DateTime                  @updatedAt
-  expenses            Expense[]
-  assignments         VendorSiteAssignment[]
-  documents           VendorDocument[]
-  company             Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  id                   String                 @id @default(cuid())
+  companyId            String
+  name                 String
+  type                 String
+  status               VendorStatus           @default(ACTIVE)
+  contactPersonName    String?
+  phone                String?
+  email                String?
+  address              String?
+  gstin                String?
+  pan                  String?
+  bankAccountName      String?
+  bankName             String?
+  accountNumber        String?
+  ifscCode             String?
+  upiId                String?
+  paymentTermsDays     Int?
+  notes                String?
+  openingBalanceAmount Decimal                @default(0) @db.Decimal(18, 2)
+  openingBalanceDate   DateTime?
+  isDeleted            Boolean                @default(false)
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  expenses             Expense[]
+  assignments          VendorSiteAssignment[]
+  vendorDocuments      VendorDocument[]
+  company              Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  documents            Document[]
 
   @@index([companyId, status, createdAt])
 }
@@ -172,17 +176,17 @@ model Expense {
 }
 
 model VendorSiteAssignment {
-  id                      String                    @id @default(cuid())
-  vendorId                String
-  siteId                  String
-  status                  VendorSiteAssignmentStatus @default(ACTIVE)
-  isPreferred             Boolean                   @default(false)
+  id                       String                     @id @default(cuid())
+  vendorId                 String
+  siteId                   String
+  status                   VendorSiteAssignmentStatus @default(ACTIVE)
+  isPreferred              Boolean                    @default(false)
   paymentTermsDaysOverride Int?
-  notes                   String?
-  createdAt               DateTime                  @default(now())
-  updatedAt               DateTime                  @updatedAt
-  vendor                  Vendor                    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  site                    Site                      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  notes                    String?
+  createdAt                DateTime                   @default(now())
+  updatedAt                DateTime                   @updatedAt
+  vendor                   Vendor                     @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  site                     Site                       @relation(fields: [siteId], references: [id], onDelete: Cascade)
 
   @@unique([vendorId, siteId])
   @@index([siteId, status, createdAt])
@@ -234,36 +238,38 @@ model Flat {
   flatType     String     @default("CUSTOMER")
   customer     Customer?
   floor        Floor      @relation(fields: [floorId], references: [id], onDelete: Cascade)
+  documents    Document[]
 }
 
 model Customer {
-  id            String    @id @default(cuid())
-  flatId        String?   @unique
-  siteId        String?
-  companyId     String
-  name          String
-  phone         String?
-  email         String?
-  customerType  String    @default("CUSTOMER")
-  sellingPrice  Decimal          @db.Decimal(18, 2)
-  bookingAmount Decimal          @db.Decimal(18, 2)
-  dealStatus    CustomerDealStatus @default(ACTIVE)
-  cancelledAt   DateTime?
-  cancellationReason String?
-  cancelledByUserId String?
+  id                      String                  @id @default(cuid())
+  flatId                  String?                 @unique
+  siteId                  String?
+  companyId               String
+  name                    String
+  phone                   String?
+  email                   String?
+  customerType            String                  @default("CUSTOMER")
+  sellingPrice            Decimal                 @db.Decimal(18, 2)
+  bookingAmount           Decimal                 @db.Decimal(18, 2)
+  dealStatus              CustomerDealStatus      @default(ACTIVE)
+  cancelledAt             DateTime?
+  cancellationReason      String?
+  cancelledByUserId       String?
   cancelledFromFlatStatus FlatStatus?
-  cancelledFlatId String?
-  cancelledFlatDisplay String?
-  cancelledFloorNumber Int?
-  cancelledFloorName String?
-  isDeleted     Boolean   @default(false)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  agreementLines CustomerAgreementLine[]
-  ledgerEntries Payment[] @relation("CustomerLedgerEntries")
-  company       Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  flat          Flat?     @relation(fields: [flatId], references: [id])
-  site          Site?     @relation(fields: [siteId], references: [id])
+  cancelledFlatId         String?
+  cancelledFlatDisplay    String?
+  cancelledFloorNumber    Int?
+  cancelledFloorName      String?
+  isDeleted               Boolean                 @default(false)
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+  agreementLines          CustomerAgreementLine[]
+  ledgerEntries           Payment[]               @relation("CustomerLedgerEntries")
+  company                 Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  flat                    Flat?                   @relation(fields: [flatId], references: [id])
+  site                    Site?                   @relation(fields: [siteId], references: [id])
+  documents               Document[]
 
   @@index([companyId, dealStatus, createdAt])
   @@index([siteId, dealStatus, createdAt])
@@ -292,7 +298,7 @@ model CustomerAgreementLine {
 }
 
 model Investor {
-  id               String                @id @default(cuid())
+  id               String                    @id @default(cuid())
   companyId        String
   siteId           String?
   name             String
@@ -301,12 +307,12 @@ model Investor {
   equityPercentage Float?
   fixedRate        Float?
   fixedRateCadence InvestorFixedRateCadence?
-  createdAt        DateTime              @default(now())
-  updatedAt        DateTime              @updatedAt
-  isClosed         Boolean               @default(false)
-  isDeleted        Boolean               @default(false)
-  company          Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  site             Site?                 @relation(fields: [siteId], references: [id])
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+  isClosed         Boolean                   @default(false)
+  isDeleted        Boolean                   @default(false)
+  company          Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  site             Site?                     @relation(fields: [siteId], references: [id])
   transactions     InvestorTransaction[]
 }
 
@@ -314,7 +320,7 @@ model InvestorTransaction {
   id            String                  @id @default(cuid())
   investorId    String
   kind          InvestorTransactionKind
-  amount        Decimal                   @db.Decimal(18, 2)
+  amount        Decimal                 @db.Decimal(18, 2)
   note          String?
   isDeleted     Boolean                 @default(false)
   createdAt     DateTime                @default(now())
@@ -325,7 +331,7 @@ model InvestorTransaction {
 model CompanyWithdrawal {
   id            String    @id @default(cuid())
   companyId     String
-  amount        Decimal          @db.Decimal(18, 2)
+  amount        Decimal   @db.Decimal(18, 2)
   note          String?
   isDeleted     Boolean   @default(false)
   createdAt     DateTime  @default(now())
@@ -397,28 +403,29 @@ model Payment {
 }
 
 model Employee {
-  id            String                @id @default(cuid())
-  companyId     String
-  name          String
-  email         String?
-  phone         String
-  address       String
-  photo         String?
-  employeeId    String
-  designation   String
-  department    String
-  dateOfJoining DateTime
-  salary        Decimal               @db.Decimal(18, 2)
-  salaryDate    Int?
-  status        EmployeeStatus        @default(ACTIVE)
-  isDeleted     Boolean               @default(false)
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
-  company       Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  documents     EmployeeDocument[]
-  attendance    Attendance[]
-  transactions  EmployeeTransaction[]
-  reminders     SalaryReminder[]
+  id                String                @id @default(cuid())
+  companyId         String
+  name              String
+  email             String?
+  phone             String
+  address           String
+  photo             String?
+  employeeId        String
+  designation       String
+  department        String
+  dateOfJoining     DateTime
+  salary            Decimal               @db.Decimal(18, 2)
+  salaryDate        Int?
+  status            EmployeeStatus        @default(ACTIVE)
+  isDeleted         Boolean               @default(false)
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  company           Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeDocuments EmployeeDocument[]
+  attendance        Attendance[]
+  transactions      EmployeeTransaction[]
+  reminders         SalaryReminder[]
+  documents         Document[]
 
   @@unique([companyId, employeeId])
   @@index([companyId, status, createdAt])
@@ -472,18 +479,18 @@ model EmployeeTransaction {
 }
 
 model SalaryReminder {
-  id           String              @id @default(cuid())
-  employeeId   String
-  month        Int
-  year         Int
-  salaryAmount Decimal             @db.Decimal(18, 2)
-  dueDate      DateTime
-  status       SalaryReminderStatus @default(PENDING)
-  reminderSent Boolean             @default(false)
-  createdAt    DateTime            @default(now())
-  paidAt       DateTime?
+  id            String               @id @default(cuid())
+  employeeId    String
+  month         Int
+  year          Int
+  salaryAmount  Decimal              @db.Decimal(18, 2)
+  dueDate       DateTime
+  status        SalaryReminderStatus @default(PENDING)
+  reminderSent  Boolean              @default(false)
+  createdAt     DateTime             @default(now())
+  paidAt        DateTime?
   transactionId String?
-  employee     Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee      Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
   @@unique([employeeId, month, year])
   @@index([year, month, status])
@@ -621,4 +628,43 @@ enum PaymentStatus {
 enum ReceiptStatus {
   ACTIVE
   VOIDED
+}
+
+model Document {
+  id            String  @id @default(cuid())
+  documentName  String
+  fileUrl       String
+  fileSizeBytes Int
+  mimeType      String?
+  uploadedById  String?
+  uploadedBy    User?   @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  siteId String?
+  site   Site?   @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  flatId String?
+  flat   Flat?   @relation(fields: [flatId], references: [id], onDelete: Cascade)
+
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  vendorId String?
+  vendor   Vendor? @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  employeeId String?
+  employee   Employee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([uploadedById, createdAt])
+  @@index([siteId])
+  @@index([flatId])
+  @@index([customerId])
+  @@index([companyId])
+  @@index([vendorId])
+  @@index([employeeId])
 }

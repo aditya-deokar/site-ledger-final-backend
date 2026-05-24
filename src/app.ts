@@ -16,6 +16,7 @@ import { attendanceRoutes } from './routes/attendance.js'
 import { employeeTransactionRoutes } from './routes/transactions.js'
 import { salaryReminderRoutes } from './routes/reminders.js'
 import { employeeDocumentRoutes } from './routes/documents.js'
+import { globalDocumentRoutes } from './modules/documents/documents.routes.js'
 import { uploadRoutes } from './routes/uploads.js'
 import { salaryPaymentRoutes } from './modules/employees/salary-payment.routes.js'
 import { LedgerError } from './services/ledger.service.js'
@@ -166,6 +167,7 @@ app.route('/api/employees', salaryPaymentRoutes)
 app.route('/api/attendance', attendanceRoutes)
 app.route('/api/transactions', employeeTransactionRoutes)
 app.route('/api/documents', employeeDocumentRoutes)
+app.route('/api/global-documents', globalDocumentRoutes)
 app.route('/api/uploads', uploadRoutes)
 
 app.notFound((c: Context) => jsonError(c, 'Not Found', 404))

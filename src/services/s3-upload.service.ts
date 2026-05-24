@@ -88,19 +88,25 @@ function getObjectUrl(key: string, bucket: string, region: string) {
 }
 
 function assertS3Config() {
-  if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY || !env.AWS_REGION || !env.S3_BUCKET) {
+  const missing: string[] = []
+  if (!env.AWS_ACCESS_KEY_ID) missing.push('AWS_ACCESS_KEY_ID')
+  if (!env.AWS_SECRET_ACCESS_KEY) missing.push('AWS_SECRET_ACCESS_KEY')
+  if (!env.AWS_REGION) missing.push('AWS_REGION')
+  if (!env.S3_BUCKET) missing.push('S3_BUCKET')
+
+  if (missing.length > 0) {
     throw new LogoUploadError(
-      'S3 upload is not configured. Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, and S3_BUCKET in the backend .env.',
+      `S3 upload is not configured. Missing environment variables: ${missing.join(', ')}. Add these to your backend .env file.`,
       500,
     )
   }
 
   return {
-    accessKeyId: env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+    accessKeyId: env.AWS_ACCESS_KEY_ID!,
+    secretAccessKey: env.AWS_SECRET_ACCESS_KEY!,
     sessionToken: env.AWS_SESSION_TOKEN,
-    region: env.AWS_REGION,
-    bucket: env.S3_BUCKET,
+    region: env.AWS_REGION!,
+    bucket: env.S3_BUCKET!,
   }
 }
 
@@ -135,6 +141,24 @@ const vendorDocumentUploadOptions: S3UploadOptions = {
   keyPrefix: 'vendor-documents',
   uploadFailureLabel: 'vendor document',
   loadFailureLabel: 'vendor document',
+}
+
+const documentUploadOptions: S3UploadOptions = {
+  allowedMimeTypes: new Set([
+    'application/pdf',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ]),
+  maxBytes: 5 * 1024 * 1024,
+  invalidTypeMessage: 'Only PDF, PNG, JPG, JPEG, WEBP, DOC, and DOCX documents are supported.',
+  emptyMessage: 'The selected document is empty.',
+  tooLargeMessage: 'Document must be 5 MB or smaller.',
+  keyPrefix: 'documents',
+  uploadFailureLabel: 'document',
+  loadFailureLabel: 'document',
 }
 
 function validateFile(file: File, options: S3UploadOptions) {
@@ -272,6 +296,41 @@ export function buildVendorDocumentProxyUrl(key: string, requestOrigin: string) 
   return `${requestOrigin}/api/uploads/vendor-document?key=${encodeURIComponent(key)}`
 }
 
+export function extractDocumentKey(value?: string | null) {
+  if (!value) return null
+
+  if (value.startsWith('documents/')) {
+    return value
+  }
+
+  try {
+    const parsed = new URL(value)
+    const proxiedKey = parsed.searchParams.get('key')
+    if (proxiedKey) {
+      return proxiedKey
+    }
+
+    const pathname = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''))
+    if (pathname.startsWith('documents/')) {
+      return pathname
+    }
+  } catch {
+    return null
+  }
+
+  return null
+}
+
+export function buildDocumentProxyUrl(key: string, requestOrigin: string) {
+  return `${requestOrigin}/api/uploads/document?key=${encodeURIComponent(key)}`
+}
+
+export function resolveDocumentUrl(value: string | null | undefined, requestOrigin: string) {
+  const key = extractDocumentKey(value)
+  if (!key) return value ?? null
+  return buildDocumentProxyUrl(key, requestOrigin)
+}
+
 export function resolveCompanyLogoUrl(value: string | null | undefined, requestOrigin: string) {
   const key = extractCompanyLogoKey(value)
   if (!key) {
@@ -356,3 +415,78 @@ export async function getCompanyLogoFromS3(key: string) {
 export async function getVendorDocumentFromS3(key: string) {
   return getFileFromS3(key, vendorDocumentUploadOptions)
 }
+
+export async function getDocumentFromS3(key: string) {
+  return getFileFromS3(key, documentUploadOptions)
+}
+
+export function generateDocumentPresignedPost(userId: string, extension: string) {
+  // Development mode fallback: return mock presigned URL if AWS not configured
+  if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY || !env.AWS_REGION || !env.S3_BUCKET) {
+    if (env.NODE_ENV === 'development') {
+      const key = `documents/${userId}/${Date.now()}-${randomUUID()}${extension}`
+      return {
+        url: 'http://localhost:5000/api/uploads/mock-s3',
+        fields: {
+          key,
+          'x-amz-algorithm': 'AWS4-HMAC-SHA256',
+          'x-amz-credential': 'mock-credential',
+          'x-amz-date': new Date().toISOString(),
+          policy: 'mock-policy',
+          'x-amz-signature': 'mock-signature',
+        },
+        key,
+        publicUrl: `http://localhost:5000/api/uploads/mock-s3/${key}`,
+        __mock: true, // Flag to indicate this is a mock response
+      }
+    }
+  }
+
+  const { accessKeyId, secretAccessKey, sessionToken, region, bucket } = assertS3Config()
+  const key = `documents/${userId}/${Date.now()}-${randomUUID()}${extension}`
+
+  const now = new Date()
+  const expiration = new Date(now.getTime() + 15 * 60 * 1000).toISOString()
+
+  const amzDate = toAmzDate(now)
+  const dateStamp = toDateStamp(now)
+  const credential = `${accessKeyId}/${dateStamp}/${region}/s3/aws4_request`
+
+  const policy: any = {
+    expiration,
+    conditions: [
+      { bucket },
+      ['starts-with', '$key', key],
+      ['content-length-range', 1, 5 * 1024 * 1024],
+      { 'x-amz-credential': credential },
+      { 'x-amz-algorithm': 'AWS4-HMAC-SHA256' },
+      { 'x-amz-date': amzDate }
+    ]
+  }
+
+  if (sessionToken) {
+    policy.conditions.push({ 'x-amz-security-token': sessionToken })
+  }
+
+  const policyBase64 = Buffer.from(JSON.stringify(policy)).toString('base64')
+  const signingKey = getSigningKey(secretAccessKey, dateStamp, region, 's3')
+  const signature = createHmac('sha256', signingKey).update(policyBase64).digest('hex')
+
+  const fields = {
+    key,
+    'x-amz-algorithm': 'AWS4-HMAC-SHA256',
+    'x-amz-credential': credential,
+    'x-amz-date': amzDate,
+    policy: policyBase64,
+    'x-amz-signature': signature,
+    ...(sessionToken ? { 'x-amz-security-token': sessionToken } : {})
+  }
+
+  return {
+    url: `https://${getS3Host(bucket, region)}`,
+    fields,
+    key,
+    publicUrl: buildPublicUrl(key, bucket, region)
+  }
+}
+
