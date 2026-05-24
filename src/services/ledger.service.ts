@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { Prisma, type Direction, type MovementType, type Payment, type WalletType } from '@prisma/client'
+import { Prisma, type Direction, type MovementType, type Payment, type PaymentMode, type WalletType } from '@prisma/client'
 
 export type LedgerErrorCode =
   | 'INSUFFICIENT_FUNDS'
@@ -27,12 +27,15 @@ type CreateLedgerEntryInput = {
   idempotencyKey: string
   postedAt?: Date
   note?: string
+  paymentMode?: PaymentMode
+  referenceNumber?: string
   customerId?: string
   expenseId?: string
   investorTransactionId?: string
   companyWithdrawalId?: string
   partnerId?: string
   entryGroupId?: string
+  reversalOfPaymentId?: string
 }
 
 type CreateTransferEntriesInput = {
@@ -75,12 +78,15 @@ function isMatchingIdempotentPayload(existing: Payment, input: CreateLedgerEntry
   if (existing.direction !== input.direction) return false
   if (existing.movementType !== input.movementType) return false
   if (!getNormalizedAmount(existing.amount).equals(input.amount)) return false
+  if ((existing.paymentMode ?? null) !== (input.paymentMode ?? null)) return false
+  if ((existing.referenceNumber ?? null) !== (input.referenceNumber ?? null)) return false
   if ((existing.note ?? null) !== note) return false
   if ((existing.customerId ?? null) !== (input.customerId ?? null)) return false
   if ((existing.expenseId ?? null) !== (input.expenseId ?? null)) return false
   if ((existing.investorTransactionId ?? null) !== (input.investorTransactionId ?? null)) return false
   if ((existing.companyWithdrawalId ?? null) !== (input.companyWithdrawalId ?? null)) return false
   if ((existing.partnerId ?? null) !== (input.partnerId ?? null)) return false
+  if ((existing.reversalOfPaymentId ?? null) !== (input.reversalOfPaymentId ?? null)) return false
 
   if (input.entryGroupId !== undefined && (existing.entryGroupId ?? null) !== input.entryGroupId) return false
   if (input.postedAt && existing.postedAt.getTime() !== input.postedAt.getTime()) return false
@@ -239,6 +245,10 @@ function validateMovementCombination(input: CreateLedgerEntryInput) {
         'INVALID_LEDGER_INPUT',
       )
       return
+    case 'SALARY_PAYMENT':
+      assertLedger(input.walletType === 'COMPANY' && input.direction === 'OUT', 'INVALID_LEDGER_INPUT')
+      assertLedger(entityRefCount === 0, 'INVALID_LEDGER_INPUT')
+      return
     case 'REVERSAL':
     case 'ADJUSTMENT':
       return
@@ -251,12 +261,15 @@ async function validateDocumentLimit(
   input: CreateLedgerEntryInput,
   tx: Prisma.TransactionClient,
 ) {
+  const skipAmountLimits = input.movementType === 'REVERSAL' || input.movementType === 'ADJUSTMENT'
+
   if (input.customerId) {
     const customer = await tx.customer.findFirst({
       where: {
         id: input.customerId,
         companyId: input.companyId,
         isDeleted: false,
+        ...(skipAmountLimits ? {} : { dealStatus: 'ACTIVE' }),
       },
       select: {
         sellingPrice: true,
@@ -266,6 +279,10 @@ async function validateDocumentLimit(
 
     assertLedger(Boolean(customer), 'INVALID_LEDGER_INPUT')
     assertLedger(customer!.siteId === input.siteId, 'INVALID_LEDGER_INPUT')
+
+    if (skipAmountLimits) {
+      return
+    }
 
     const incomingResult = await tx.payment.aggregate({
       where: {
@@ -309,6 +326,10 @@ async function validateDocumentLimit(
     assertLedger(Boolean(expense), 'INVALID_LEDGER_INPUT')
     assertLedger(expense!.siteId === input.siteId, 'INVALID_LEDGER_INPUT')
 
+    if (skipAmountLimits) {
+      return
+    }
+
     const paidTotal = await getDocumentPaidTotal('expenseId', input.expenseId, tx)
     assertLedger(paidTotal.plus(input.amount).lessThanOrEqualTo(expense!.amount), 'AMOUNT_EXCEEDS_LIMIT')
     return
@@ -341,6 +362,10 @@ async function validateDocumentLimit(
     assertLedger(expectedWalletType === input.walletType, 'INVALID_LEDGER_INPUT')
     assertLedger((transaction!.investor.siteId ?? null) === (input.siteId ?? null), 'INVALID_LEDGER_INPUT')
 
+    if (skipAmountLimits) {
+      return
+    }
+
     const expectedMovementType: MovementType = transaction!.kind === 'PRINCIPAL_IN'
       ? 'INVESTOR_PRINCIPAL_IN'
       : transaction!.kind === 'PRINCIPAL_OUT'
@@ -366,6 +391,10 @@ async function validateDocumentLimit(
     })
 
     assertLedger(Boolean(withdrawal), 'INVALID_LEDGER_INPUT')
+
+    if (skipAmountLimits) {
+      return
+    }
 
     const paidTotal = await getDocumentPaidTotal('companyWithdrawalId', input.companyWithdrawalId, tx)
     assertLedger(paidTotal.plus(input.amount).lessThanOrEqualTo(withdrawal!.amount), 'AMOUNT_EXCEEDS_LIMIT')
@@ -416,6 +445,8 @@ export async function createLedgerEntry(
       amount: input.amount,
       idempotencyKey: input.idempotencyKey,
       postedAt: input.postedAt,
+      paymentMode: input.paymentMode ?? null,
+      referenceNumber: input.referenceNumber ?? null,
       note: input.note ?? null,
       customerId: input.customerId ?? null,
       expenseId: input.expenseId ?? null,
@@ -423,6 +454,7 @@ export async function createLedgerEntry(
       companyWithdrawalId: input.companyWithdrawalId ?? null,
       partnerId: input.partnerId ?? null,
       entryGroupId: input.entryGroupId ?? null,
+      reversalOfPaymentId: input.reversalOfPaymentId ?? null,
     },
   })
 }

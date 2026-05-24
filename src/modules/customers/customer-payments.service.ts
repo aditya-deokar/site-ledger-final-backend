@@ -2,35 +2,41 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
 import { getCustomerPaidTotal, getCustomerRemaining } from '../../services/customer-ledger.service.js'
 import { createLedgerEntry } from '../../services/ledger.service.js'
+import { createCustomerReceiptForPayment } from '../../services/receipt.service.js'
 import { invalidateCustomerCaches } from '../../services/cache-invalidation.js'
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys } from '../../config/cache-keys.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
+import { requireIdempotencyKey } from '../../utils/idempotency.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { getCustomerForUser } from './customer-access.service.js'
 import { mapCustomerPaymentHistoryItem } from './customers.mapper.js'
 
 export async function recordCustomerPaymentForUser(
   customerId: string,
   userId: string,
-  data: { amount: number; note?: string; idempotencyKey?: string },
+  data: {
+    amount: number
+    note?: string
+    idempotencyKey?: string
+    paymentMode: 'CASH' | 'CHEQUE' | 'BANK_TRANSFER' | 'UPI'
+    referenceNumber?: string
+  },
 ) {
   const { company, customer } = await getCustomerForUser(customerId, userId)
   if (!company) return { error: 'Company not found', status: 404 }
   if (!customer) return { error: 'Customer not found', status: 404 }
 
   const customerWithLedger = await prisma.customer.findFirst({
-    where: { id: customerId, companyId: company.id, isDeleted: false },
-    include: { ledgerEntries: { select: { amount: true } } },
+    where: { id: customerId, companyId: company.id, isDeleted: false, dealStatus: 'ACTIVE' },
+    select: { id: true, siteId: true, flatId: true },
   })
   if (!customerWithLedger) return { error: 'Customer not found', status: 404 }
 
-  const currentPaid = customerWithLedger.ledgerEntries.reduce((sum, entry) => sum + Number(entry.amount), 0)
-  const newTotal = currentPaid + data.amount
-  if (newTotal > customerWithLedger.sellingPrice) {
-    return { error: 'AMOUNT_EXCEEDS_LIMIT', status: 400 }
-  }
+  const normalizedReferenceNumber = data.referenceNumber?.trim() || undefined
 
   const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const idempotencyKey = requireIdempotencyKey(data.idempotencyKey, 'Customer payment')
     const payment = await createLedgerEntry(
       {
         companyId: company.id,
@@ -38,25 +44,33 @@ export async function recordCustomerPaymentForUser(
         walletType: 'SITE',
         direction: 'IN',
         movementType: 'CUSTOMER_PAYMENT',
-        amount: new Prisma.Decimal(data.amount),
-        idempotencyKey: data.idempotencyKey ?? `customer-payment:${customerId}:${Date.now()}`,
+        amount: toDecimal(data.amount),
+        idempotencyKey,
         note: data.note || 'Installment payment',
+        paymentMode: data.paymentMode,
+        referenceNumber: normalizedReferenceNumber,
         customerId,
       },
       tx,
     )
 
-    if (newTotal >= customerWithLedger.sellingPrice && customerWithLedger.flatId) {
+    const receipt = await createCustomerReceiptForPayment(payment.id, userId, tx)
+    const amountPaid = await getCustomerPaidTotal(customerWithLedger.id, tx)
+    const paymentCustomer = await tx.customer.findUnique({
+      where: { id: customerWithLedger.id },
+      select: { sellingPrice: true, flatId: true },
+    })
+
+    if (paymentCustomer && amountPaid >= toMoneyNumber(paymentCustomer.sellingPrice) && paymentCustomer.flatId) {
       await tx.flat.update({
-        where: { id: customerWithLedger.flatId },
+        where: { id: paymentCustomer.flatId },
         data: { status: 'SOLD' },
       })
     }
 
-    const amountPaid = await getCustomerPaidTotal(customerWithLedger.id, tx)
     const remaining = await getCustomerRemaining(customerWithLedger.id, tx)
 
-    return { payment, amountPaid, remaining }
+    return { payment, receipt, amountPaid, remaining }
   }, LEDGER_TX_OPTIONS)
 
   await invalidateCustomerCaches(company.id, customerWithLedger.siteId!)
@@ -70,20 +84,43 @@ export async function recordCustomerPaymentForUser(
     },
     payment: {
       id: result.payment.id,
-      amount: Number(result.payment.amount),
+      amount: toMoneyNumber(result.payment.amount),
+      paymentMode: result.payment.paymentMode,
+      referenceNumber: result.payment.referenceNumber,
+      note: result.payment.note,
       createdAt: result.payment.postedAt,
+    },
+    receipt: {
+      id: result.receipt.id,
+      receiptNumber: result.receipt.receiptNumber,
+      status: result.receipt.status,
+      createdAt: result.receipt.createdAt,
     },
   }
 }
 
 export async function getCustomerPaymentsForUser(customerId: string, userId: string) {
-  const { company, customer } = await getCustomerForUser(customerId, userId)
+  const { company, customer } = await getCustomerForUser(customerId, userId, { includeCancelled: true })
   if (!company) return { error: 'Company not found', status: 404 }
   if (!customer) return { error: 'Customer not found', status: 404 }
 
   const payments = await prisma.payment.findMany({
     where: { customerId, companyId: company.id },
     orderBy: { postedAt: 'desc' },
+    include: {
+      receipt: {
+        select: {
+          id: true,
+          receiptNumber: true,
+          status: true,
+        },
+      },
+      reversalEntry: {
+        select: {
+          id: true,
+        },
+      },
+    },
   })
 
   return {

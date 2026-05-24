@@ -121,7 +121,12 @@ export async function invalidateVendorCaches(companyId: string, vendorId?: strin
       cacheService.del(CacheKeys.vendorDetail(vendorId)),
       cacheService.del(CacheKeys.vendorTransactions(vendorId)),
       cacheService.del(CacheKeys.vendorPayments(vendorId)),
+      cacheService.del(CacheKeys.vendorReceipts(vendorId)),
       cacheService.del(CacheKeys.vendorStatement(vendorId)),
+      cacheService.delByPattern(`${CacheKeys.vendorTransactions(vendorId)}:*`),
+      cacheService.delByPattern(`${CacheKeys.vendorPayments(vendorId)}:*`),
+      cacheService.delByPattern(`${CacheKeys.vendorReceipts(vendorId)}:*`),
+      cacheService.delByPattern(`${CacheKeys.vendorStatement(vendorId)}:*`),
     )
   }
   await Promise.all(keys)

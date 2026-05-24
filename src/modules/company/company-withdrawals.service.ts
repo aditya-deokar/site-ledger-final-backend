@@ -12,6 +12,8 @@ import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
 import { getCompanyAvailableFund } from '../../utils/ledger-fund.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
+import { requireIdempotencyKey } from '../../utils/idempotency.js'
+import { toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { mapCompanyWithdrawalResponse } from './company.mapper.js'
 import { isCompanyServiceError, type CompanyServiceError } from './company.service.js'
 
@@ -19,11 +21,15 @@ type CompanyRecord = NonNullable<Awaited<ReturnType<typeof getCompanyForUser>>>
 
 type CompanyWithdrawalWithLedger = {
   id: string
-  amount: number
+  amount: Prisma.Decimal | number | string
   note: string | null
   createdAt: Date
   companyId: string
-  ledgerEntries: Array<{ amount: number | string | { toString(): string }; postedAt: Date }>
+  ledgerEntries: Array<{ amount: number | string | { toString(): string }; direction: 'IN' | 'OUT'; postedAt: Date }>
+}
+
+type CompanyWithdrawalListResponse = {
+  withdrawals: ReturnType<typeof mapCompanyWithdrawalResponse>[]
 }
 
 async function requireCompanyForUser(userId: string, message: string): Promise<CompanyRecord | CompanyServiceError> {
@@ -41,7 +47,7 @@ async function getCompanyWithdrawalForUser(withdrawalId: string, userId: string)
     where: { id: withdrawalId, companyId: company.id, isDeleted: false },
     include: {
       ledgerEntries: {
-        select: { amount: true, postedAt: true },
+        select: { amount: true, direction: true, postedAt: true },
         orderBy: { postedAt: 'desc' },
       },
     },
@@ -71,7 +77,7 @@ export async function createCompanyWithdrawalForUser(
       const withdrawal = await tx.companyWithdrawal.create({
         data: {
           companyId: company.id,
-          amount,
+          amount: toDecimal(amount),
           note,
         },
       })
@@ -84,8 +90,8 @@ export async function createCompanyWithdrawalForUser(
             walletType: 'COMPANY',
             direction: 'OUT',
             movementType: 'COMPANY_WITHDRAWAL',
-            amount: new Prisma.Decimal(amountPaid),
-            idempotencyKey: idempotencyKey ?? `company-withdrawal:${withdrawal.id}:${Date.now()}`,
+            amount: toDecimal(amountPaid),
+            idempotencyKey: requireIdempotencyKey(idempotencyKey, 'Initial company withdrawal payment'),
             postedAt: paymentDate ? new Date(paymentDate) : undefined,
             note: note || 'Initial withdrawal payment',
             companyWithdrawalId: withdrawal.id,
@@ -111,7 +117,7 @@ export async function createCompanyWithdrawalForUser(
   return {
     withdrawal: {
       id: result.withdrawal.id,
-      amount: result.withdrawal.amount,
+      amount: toMoneyNumber(result.withdrawal.amount),
       note: result.withdrawal.note,
       amountPaid: result.paidTotal,
       remaining: result.remaining,
@@ -128,14 +134,14 @@ export async function getCompanyWithdrawalsForUser(userId: string) {
   if (isCompanyServiceError(company)) return company
 
   const cacheKey = CacheKeys.companyWithdrawalList(company.id)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<CompanyWithdrawalListResponse>(cacheKey)
   if (cached) return cached
 
   const withdrawals = await prisma.companyWithdrawal.findMany({
     where: { companyId: company.id, isDeleted: false },
     include: {
       ledgerEntries: {
-        select: { amount: true, postedAt: true },
+        select: { amount: true, direction: true, postedAt: true },
         orderBy: { postedAt: 'desc' },
       },
     },
@@ -172,7 +178,7 @@ export async function addCompanyWithdrawalPaymentForUser(
 
   const currentPaid = await getCompanyWithdrawalPaidTotal(withdrawal.id)
   const newTotal = currentPaid + data.amount
-  if (newTotal > withdrawal.amount) return { error: 'AMOUNT_EXCEEDS_LIMIT', status: 400 }
+  if (newTotal > toMoneyNumber(withdrawal.amount)) return { error: 'AMOUNT_EXCEEDS_LIMIT', status: 400 }
 
   const result = await prisma.$transaction(
     async (tx) => {
@@ -182,8 +188,8 @@ export async function addCompanyWithdrawalPaymentForUser(
           walletType: 'COMPANY',
           direction: 'OUT',
           movementType: 'COMPANY_WITHDRAWAL',
-          amount: new Prisma.Decimal(data.amount),
-          idempotencyKey: data.idempotencyKey ?? `company-withdrawal-payment:${withdrawal.id}:${Date.now()}`,
+          amount: toDecimal(data.amount),
+          idempotencyKey: requireIdempotencyKey(data.idempotencyKey, 'Company withdrawal payment'),
           note: data.note || 'Withdrawal payment',
           companyWithdrawalId: withdrawal.id,
         },
@@ -192,7 +198,7 @@ export async function addCompanyWithdrawalPaymentForUser(
 
       const amountPaid = await getCompanyWithdrawalPaidTotal(withdrawal.id, tx)
       const remaining = await getCompanyWithdrawalRemaining(withdrawal.id, tx)
-      const paymentStatus = deriveCompanyWithdrawalPaymentStatus(withdrawal.amount, amountPaid)
+      const paymentStatus = deriveCompanyWithdrawalPaymentStatus(toMoneyNumber(withdrawal.amount), amountPaid)
 
       return { payment, amountPaid, remaining, paymentStatus }
     },
@@ -210,7 +216,7 @@ export async function addCompanyWithdrawalPaymentForUser(
     },
     payment: {
       id: result.payment.id,
-      amount: Number(result.payment.amount),
+      amount: toMoneyNumber(result.payment.amount),
       createdAt: result.payment.postedAt.toISOString(),
     },
     availableFund: await getCompanyAvailableFund(company.id),
@@ -227,14 +233,75 @@ export async function getCompanyWithdrawalPaymentsForUser(withdrawalId: string, 
       companyWithdrawalId: withdrawal.id,
     },
     orderBy: { postedAt: 'desc' },
+    select: {
+      id: true,
+      amount: true,
+      direction: true,
+      movementType: true,
+      note: true,
+      postedAt: true,
+      reversalOfPaymentId: true,
+    },
   })
 
   return {
     payments: payments.map((payment) => ({
       id: payment.id,
-      amount: Number(payment.amount),
+      amount: toMoneyNumber(payment.amount),
+      direction: payment.direction,
+      movementType: payment.movementType,
+      reversalOfPaymentId: payment.reversalOfPaymentId,
       note: payment.note,
       createdAt: payment.postedAt.toISOString(),
     })),
   }
+}
+
+export async function updateCompanyWithdrawalNoteForUser(
+  withdrawalId: string,
+  userId: string,
+  data: { note?: string },
+) {
+  const { company, withdrawal } = await getCompanyWithdrawalForUser(withdrawalId, userId)
+  if (!company || !withdrawal) return { error: 'Withdrawal not found', status: 404 }
+
+  const updated = await prisma.companyWithdrawal.update({
+    where: { id: withdrawalId },
+    data: { note: data.note ?? null },
+    include: {
+      ledgerEntries: {
+        select: { amount: true, direction: true, postedAt: true },
+        orderBy: { postedAt: 'desc' },
+      },
+    },
+  })
+
+  await invalidateWithdrawalCaches(company.id)
+
+  return {
+    withdrawal: mapCompanyWithdrawalResponse(updated as CompanyWithdrawalWithLedger),
+  }
+}
+
+export async function deleteCompanyWithdrawalForUser(withdrawalId: string, userId: string) {
+  const { company, withdrawal } = await getCompanyWithdrawalForUser(withdrawalId, userId)
+  if (!company || !withdrawal) return { error: 'Withdrawal not found', status: 404 }
+
+  // Block deletion if any payments have been made against this withdrawal
+  const paidTotal = await getCompanyWithdrawalPaidTotal(withdrawalId)
+  if (paidTotal > 0) {
+    return {
+      error: 'Cannot delete a withdrawal that has payments recorded. Use the note to mark it as void instead.',
+      status: 400,
+    }
+  }
+
+  await prisma.companyWithdrawal.update({
+    where: { id: withdrawalId },
+    data: { isDeleted: true },
+  })
+
+  await invalidateWithdrawalCaches(company.id)
+
+  return { message: 'Withdrawal deleted' }
 }

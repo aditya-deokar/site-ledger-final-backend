@@ -1,17 +1,44 @@
 import { Prisma } from '@prisma/client'
 import { mapCompanyWithdrawalLedgerFields } from '../../services/company-withdrawal-ledger.service.js'
 import { sumDirectionalLedgerAmounts } from '../../services/ledger-read.service.js'
+import { toMoneyNumber } from '../../utils/money.js'
 
 export function mapCompanyResponse(company: {
   id: string
   name: string
+  tradeName: string | null
   address: string | null
+  phone: string | null
+  gstin: string | null
+  pan: string | null
+  tan: string | null
+  cin: string | null
+  reraNumber: string | null
+  msmeUdyamNumber: string | null
+  epfNumber: string | null
+  esicNumber: string | null
+  bocwNumber: string | null
+  logo: string | null
+  receiptSettings: Prisma.JsonValue | null
   createdAt: Date
 }) {
   return {
     id: company.id,
     name: company.name,
+    tradeName: company.tradeName,
     address: company.address,
+    phone: company.phone,
+    gstin: company.gstin,
+    pan: company.pan,
+    tan: company.tan,
+    cin: company.cin,
+    reraNumber: company.reraNumber,
+    msmeUdyamNumber: company.msmeUdyamNumber,
+    epfNumber: company.epfNumber,
+    esicNumber: company.esicNumber,
+    bocwNumber: company.bocwNumber,
+    logo: company.logo,
+    receiptSettings: company.receiptSettings ?? null,
     createdAt: company.createdAt.toISOString(),
   }
 }
@@ -39,17 +66,17 @@ export function mapPartnerResponse(
 export function mapCompanyWithdrawalResponse(
   withdrawal: {
     id: string
-    amount: number
+    amount: Prisma.Decimal | number | string
     note: string | null
     createdAt: Date
-    ledgerEntries: Array<{ amount: number | string | { toString(): string }; postedAt: Date }>
+    ledgerEntries: Array<{ amount: number | string | { toString(): string }; direction: 'IN' | 'OUT'; postedAt: Date }>
   },
 ) {
   const derived = mapCompanyWithdrawalLedgerFields(withdrawal.amount, withdrawal.ledgerEntries)
 
   return {
     id: withdrawal.id,
-    amount: withdrawal.amount,
+    amount: toMoneyNumber(withdrawal.amount),
     note: withdrawal.note,
     amountPaid: derived.amountPaid,
     remaining: derived.remaining,
@@ -64,6 +91,7 @@ export function mapCompanyActivity(payment: {
   amount: Prisma.Decimal | number | string
   note: string | null
   postedAt: Date
+  direction: 'IN' | 'OUT'
   companyWithdrawalId: string | null
   walletType: string
   movementType: string
@@ -85,12 +113,15 @@ export function mapCompanyActivity(payment: {
         site: { name: string } | null
       }
     | null
+  reversalOfPaymentId?: string | null
 }) {
+  const signedAmount = payment.direction === 'IN' ? toMoneyNumber(payment.amount) : -toMoneyNumber(payment.amount)
+
   if (payment.companyWithdrawalId) {
     return {
       id: payment.id,
       type: 'withdrawal' as const,
-      amount: -Number(payment.amount),
+      amount: signedAmount,
       description: payment.note || payment.companyWithdrawal?.note || 'Company withdrawal',
       date: payment.postedAt.toISOString(),
     }
@@ -100,7 +131,7 @@ export function mapCompanyActivity(payment: {
     return {
       id: payment.id,
       type: 'site_fund' as const,
-      amount: Number(payment.amount),
+      amount: toMoneyNumber(payment.amount),
       description: `Fund allocated to ${payment.site?.name ?? 'site'}`,
       date: payment.postedAt.toISOString(),
     }
@@ -110,7 +141,7 @@ export function mapCompanyActivity(payment: {
     return {
       id: payment.id,
       type: 'site_fund' as const,
-      amount: -Number(payment.amount),
+      amount: -toMoneyNumber(payment.amount),
       description: `Fund pulled from ${payment.site?.name ?? 'site'}`,
       date: payment.postedAt.toISOString(),
     }
@@ -122,13 +153,15 @@ export function mapCompanyActivity(payment: {
     return {
       id: payment.id,
       type: 'investor_tx' as const,
-      amount: payment.movementType === 'INVESTOR_PRINCIPAL_IN' ? Number(payment.amount) : -Number(payment.amount),
+      amount: signedAmount,
       description:
-        payment.movementType === 'INVESTOR_PRINCIPAL_IN'
-          ? `${investorName} invested`
-          : payment.movementType === 'INVESTOR_INTEREST'
-            ? `Interest paid to ${investorName}`
-            : `Returned to ${investorName}`,
+        payment.movementType === 'REVERSAL'
+          ? `Investor payment reversed for ${investorName}`
+          : payment.movementType === 'INVESTOR_PRINCIPAL_IN'
+            ? `${investorName} invested`
+            : payment.movementType === 'INVESTOR_INTEREST'
+              ? `Interest paid to ${investorName}`
+              : `Returned to ${investorName}`,
       date: payment.postedAt.toISOString(),
     }
   }
@@ -137,8 +170,10 @@ export function mapCompanyActivity(payment: {
     return {
       id: payment.id,
       type: 'investor_tx' as const,
-      amount: Number(payment.amount),
-      description: `Capital from ${payment.partner?.name ?? 'Partner'}`,
+      amount: signedAmount,
+      description: payment.direction === 'IN'
+        ? `Capital added by ${payment.partner?.name ?? 'Partner'}`
+        : `Capital adjustment for ${payment.partner?.name ?? 'Partner'}`,
       date: payment.postedAt.toISOString(),
     }
   }
@@ -146,7 +181,7 @@ export function mapCompanyActivity(payment: {
   return {
     id: payment.id,
     type: 'expense' as const,
-    amount: -Number(payment.amount),
+    amount: signedAmount,
     description: `${payment.expense?.description ?? 'Expense'} - ${payment.expense?.site?.name ?? 'site'}`,
     date: payment.postedAt.toISOString(),
   }
@@ -157,7 +192,7 @@ export function mapCompanyExpenseResponse(expense: {
   type: string
   reason: string | null
   description: string | null
-  amount: number
+  amount: Prisma.Decimal | number | string
   createdAt: Date
   site: { name: string }
   vendor: { name: string } | null
@@ -167,7 +202,7 @@ export function mapCompanyExpenseResponse(expense: {
     type: expense.type,
     reason: expense.reason,
     description: expense.description,
-    amount: expense.amount,
+    amount: toMoneyNumber(expense.amount),
     siteName: expense.site.name,
     vendorName: expense.vendor?.name ?? null,
     createdAt: expense.createdAt.toISOString(),

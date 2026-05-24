@@ -1,6 +1,7 @@
 import { prisma } from '../../db/prisma.js'
-import { sumLedgerAmounts } from '../../services/customer-ledger.service.js'
+import { sumDirectionalLedgerAmounts } from '../../services/customer-ledger.service.js'
 import { calculateInvestorLedgerTotals } from '../../services/investor-ledger.service.js'
+import { toMoneyNumber } from '../../utils/money.js'
 import { mapSiteExpense } from './site-expenses.mapper.js'
 import { getSiteForUser } from './site-access.service.js'
 import {
@@ -13,6 +14,7 @@ import {
   getSiteTotalExpensesBilled,
   getSiteWithdrawnFund,
 } from '../../utils/ledger-fund.js'
+import { getSiteAgreementFinancials } from '../customers/customer-agreement.service.js'
 
 function getFloorDisplayName(floorName: string | null, floorNumber: number) {
   return floorName || `Floor ${floorNumber}`
@@ -30,6 +32,8 @@ function mapRecentActivityLabel(movementType: string) {
       return { kind: 'fund', title: 'Fund pulled from site' }
     case 'CUSTOMER_PAYMENT':
       return { kind: 'customer', title: 'Customer payment received' }
+    case 'CUSTOMER_REFUND':
+      return { kind: 'customer', title: 'Customer refund recorded' }
     case 'EXPENSE_PAYMENT':
       return { kind: 'expense', title: 'Expense payment recorded' }
     case 'INVESTOR_PRINCIPAL_IN':
@@ -38,6 +42,8 @@ function mapRecentActivityLabel(movementType: string) {
       return { kind: 'investor', title: 'Investor principal returned' }
     case 'INVESTOR_INTEREST':
       return { kind: 'investor', title: 'Investor interest paid' }
+    case 'REVERSAL':
+      return { kind: 'ledger', title: 'Ledger reversal recorded' }
     default:
       return { kind: 'ledger', title: 'Ledger movement' }
   }
@@ -54,6 +60,7 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
     totalWithdrawnFund,
     totalExpensesPaid,
     totalExpensesRecorded,
+    agreementFinancials,
     customerCollections,
     remainingFund,
     floorsRaw,
@@ -69,6 +76,7 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
     getSiteWithdrawnFund(site.id),
     getSiteTotalExpenses(site.id),
     getSiteTotalExpensesBilled(site.id),
+    getSiteAgreementFinancials(site.id),
     getSiteCustomerPayments(site.id),
     getSiteRemainingFund(site.id),
     prisma.floor.findMany({
@@ -79,13 +87,13 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
           orderBy: { flatNumber: 'asc' },
           include: {
             customer: {
-              where: { isDeleted: false },
+              where: { isDeleted: false, dealStatus: 'ACTIVE' },
               select: {
                 name: true,
                 customerType: true,
                 sellingPrice: true,
                 bookingAmount: true,
-                ledgerEntries: { select: { amount: true } },
+                ledgerEntries: { select: { amount: true, direction: true } },
               },
             },
           },
@@ -93,10 +101,10 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
       },
     }),
     prisma.customer.findMany({
-      where: { siteId: site.id, isDeleted: false },
+      where: { siteId: site.id, isDeleted: false, dealStatus: 'ACTIVE' },
       orderBy: { createdAt: 'desc' },
       include: {
-        ledgerEntries: { select: { amount: true } },
+        ledgerEntries: { select: { amount: true, direction: true } },
         flat: {
           select: {
             status: true,
@@ -113,7 +121,7 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
       include: {
         vendor: { select: { id: true, name: true, type: true } },
         ledgerEntries: {
-          select: { amount: true, postedAt: true },
+          select: { amount: true, direction: true, postedAt: true },
           orderBy: { postedAt: 'desc' },
         },
       },
@@ -126,7 +134,7 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
           where: { isDeleted: false },
           select: {
             kind: true,
-            ledgerEntries: { select: { amount: true } },
+            ledgerEntries: { select: { amount: true, direction: true } },
           },
         },
       },
@@ -169,8 +177,8 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
   const floors = floorsRaw.map((floor) => {
     const displayName = getFloorDisplayName(floor.floorName, floor.floorNumber)
     const flats = floor.flats.map((flat) => {
-      const amountPaid = flat.customer ? sumLedgerAmounts(flat.customer.ledgerEntries) : null
-      const remaining = flat.customer ? flat.customer.sellingPrice - amountPaid! : null
+      const amountPaid = flat.customer ? sumDirectionalLedgerAmounts(flat.customer.ledgerEntries) : null
+      const remaining = flat.customer ? toMoneyNumber(flat.customer.sellingPrice) - amountPaid! : null
 
       return {
         id: flat.id,
@@ -181,8 +189,8 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
         flatType: flat.flatType as 'CUSTOMER' | 'EXISTING_OWNER',
         customerName: flat.customer?.name ?? null,
         customerType: (flat.customer?.customerType ?? null) as 'CUSTOMER' | 'EXISTING_OWNER' | null,
-        sellingPrice: flat.customer?.sellingPrice ?? null,
-        bookingAmount: flat.customer?.bookingAmount ?? null,
+        sellingPrice: flat.customer ? toMoneyNumber(flat.customer.sellingPrice) : null,
+        bookingAmount: flat.customer ? toMoneyNumber(flat.customer.bookingAmount) : null,
         amountPaid,
         remaining,
       }
@@ -204,7 +212,7 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
   })
 
   const customers = customersRaw.map((customer) => {
-    const amountPaid = sumLedgerAmounts(customer.ledgerEntries)
+    const amountPaid = sumDirectionalLedgerAmounts(customer.ledgerEntries)
     return {
       id: customer.id,
       name: customer.name,
@@ -214,10 +222,10 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
       flatStatus: (customer.flat?.status ?? null) as 'BOOKED' | 'SOLD' | 'AVAILABLE' | null,
       floorName: customer.flat?.floor.floorName ?? getFloorDisplayName(null, customer.flat?.floor.floorNumber ?? 0),
       flatDisplayName: getFlatDisplayName(customer.flat?.customFlatId ?? null, customer.flat?.flatNumber ?? null),
-      sellingPrice: customer.sellingPrice,
-      bookingAmount: customer.bookingAmount,
+      sellingPrice: toMoneyNumber(customer.sellingPrice),
+      bookingAmount: toMoneyNumber(customer.bookingAmount),
       amountPaid,
-      remaining: customer.sellingPrice - amountPaid,
+      remaining: toMoneyNumber(customer.sellingPrice) - amountPaid,
       createdAt: customer.createdAt.toISOString(),
     }
   })
@@ -278,7 +286,9 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
   })
 
   const allFlats = floors.flatMap((floor) => floor.flats)
-  const totalAgreementValue = customers.reduce((sum, customer) => sum + customer.sellingPrice, 0)
+  const netSaleValue = agreementFinancials.profitRevenue
+  const totalTaxAmount = agreementFinancials.tax
+  const totalDiscounts = agreementFinancials.discounts + agreementFinancials.credits
   const totalBookingAmount = customers.reduce((sum, customer) => sum + customer.bookingAmount, 0)
   const totalCollected = customers.reduce((sum, customer) => sum + customer.amountPaid, 0)
   const totalOutstanding = customers.reduce((sum, customer) => sum + customer.remaining, 0)
@@ -301,14 +311,18 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
       investorAllocatedFund,
       totalAllocatedFund,
       totalWithdrawnFund,
+      totalAgreementValue: agreementFinancials.payableTotal,
+      netSaleValue,
+      totalTaxAmount,
+      totalDiscounts,
       totalExpensesPaid,
       totalExpensesRecorded,
       totalExpensesOutstanding: Math.max(0, totalExpensesRecorded - totalExpensesPaid),
       customerCollections,
       remainingFund,
-      totalProjectedRevenue: totalAgreementValue,
+      totalProjectedRevenue: netSaleValue,
       totalOutstandingReceivables: totalOutstanding,
-      totalProfit: totalAgreementValue - totalExpensesRecorded,
+      totalProfit: netSaleValue - totalExpensesRecorded,
     },
     inventorySummary: {
       totalUnits: allFlats.length,
@@ -323,7 +337,10 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
       bookedCustomers: customers.filter((customer) => customer.flatStatus === 'BOOKED').length,
       soldCustomers: customers.filter((customer) => customer.flatStatus === 'SOLD').length,
       existingOwners: existingOwners.length,
-      totalAgreementValue,
+      totalAgreementValue: agreementFinancials.payableTotal,
+      netSaleValue,
+      totalTaxAmount,
+      totalDiscounts,
       totalBookingAmount,
       totalCollected,
       totalOutstanding,
@@ -356,4 +373,3 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
     recentActivity,
   }
 }
-

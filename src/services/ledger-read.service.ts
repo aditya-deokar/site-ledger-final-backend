@@ -1,5 +1,6 @@
 import { Prisma, type Direction } from '@prisma/client'
 import { prisma } from '../db/prisma.js'
+import { addMoneyValues, subtractMoneyValues, toDecimal, toMoneyNumber } from '../utils/money.js'
 
 export type LedgerReadDb = Prisma.TransactionClient | typeof prisma
 
@@ -7,26 +8,33 @@ type LedgerAmountEntry = {
   amount: Prisma.Decimal | number | string | { toString(): string }
 }
 
-type DirectionalLedgerAmountEntry = LedgerAmountEntry & {
+export type DirectionalLedgerAmountEntry = LedgerAmountEntry & {
   direction: Direction
 }
 
 export function sumLedgerAmounts(entries: LedgerAmountEntry[]): number {
-  return entries.reduce((sum, entry) => sum + Number(entry.amount), 0)
+  return toMoneyNumber(addMoneyValues(entries.map((entry) => entry.amount)))
 }
 
 export function sumDirectionalLedgerAmounts(entries: DirectionalLedgerAmountEntry[]): number {
-  return entries.reduce((sum, entry) => {
-    const amount = Number(entry.amount)
-    return sum + (entry.direction === 'IN' ? amount : -amount)
-  }, 0)
+  const incoming = addMoneyValues(entries.filter((entry) => entry.direction === 'IN').map((entry) => entry.amount))
+  const outgoing = addMoneyValues(entries.filter((entry) => entry.direction === 'OUT').map((entry) => entry.amount))
+  return toMoneyNumber(subtractMoneyValues(incoming, outgoing))
+}
+
+export function sumLedgerAmountsForDirection(
+  entries: DirectionalLedgerAmountEntry[],
+  primaryDirection: Direction,
+): number {
+  const directionalTotal = sumDirectionalLedgerAmounts(entries)
+  return primaryDirection === 'IN' ? directionalTotal : -directionalTotal
 }
 
 export function derivePaymentStatus(
   amount: number,
   paidTotal: number,
 ): 'PENDING' | 'PARTIAL' | 'COMPLETED' {
-  const normalizedAmount = Math.abs(amount)
+  const normalizedAmount = toMoneyNumber(toDecimal(amount).abs())
 
   if (paidTotal <= 0) return 'PENDING'
   if (paidTotal >= normalizedAmount) return 'COMPLETED'
@@ -42,7 +50,28 @@ async function getPaymentTotal(
     _sum: { amount: true },
   })
 
-  return Number(result._sum.amount ?? 0)
+  return toMoneyNumber(result._sum.amount ?? 0)
+}
+
+async function getDirectionalPaymentTotal(
+  where: Prisma.PaymentWhereInput,
+  db: LedgerReadDb,
+): Promise<number> {
+  const [incoming, outgoing] = await Promise.all([
+    getPaymentTotal({ ...where, direction: 'IN' }, db),
+    getPaymentTotal({ ...where, direction: 'OUT' }, db),
+  ])
+
+  return incoming - outgoing
+}
+
+async function getNetPaymentTotalByDirection(
+  where: Prisma.PaymentWhereInput,
+  primaryDirection: Direction,
+  db: LedgerReadDb,
+): Promise<number> {
+  const directionalTotal = await getDirectionalPaymentTotal(where, db)
+  return primaryDirection === 'IN' ? directionalTotal : -directionalTotal
 }
 
 async function getWalletBalance(
@@ -76,7 +105,7 @@ export async function getCustomerPaidTotal(
   tx?: LedgerReadDb,
 ): Promise<number> {
   const db = tx ?? prisma
-  return getPaymentTotal({ customerId }, db)
+  return getDirectionalPaymentTotal({ customerId }, db)
 }
 
 export async function getExpensePaidTotal(
@@ -84,7 +113,7 @@ export async function getExpensePaidTotal(
   tx?: LedgerReadDb,
 ): Promise<number> {
   const db = tx ?? prisma
-  return getPaymentTotal({ expenseId }, db)
+  return getNetPaymentTotalByDirection({ expenseId }, 'OUT', db)
 }
 
 export async function getInvestorTransactionPaidTotal(
@@ -92,7 +121,15 @@ export async function getInvestorTransactionPaidTotal(
   tx?: LedgerReadDb,
 ): Promise<number> {
   const db = tx ?? prisma
-  return getPaymentTotal({ investorTransactionId: transactionId }, db)
+  const transaction = await db.investorTransaction.findUnique({
+    where: { id: transactionId },
+    select: { kind: true },
+  })
+
+  if (!transaction) return 0
+
+  const primaryDirection: Direction = transaction.kind === 'PRINCIPAL_IN' ? 'IN' : 'OUT'
+  return getNetPaymentTotalByDirection({ investorTransactionId: transactionId }, primaryDirection, db)
 }
 
 export async function getCompanyWithdrawalPaidTotal(
@@ -100,7 +137,7 @@ export async function getCompanyWithdrawalPaidTotal(
   tx?: LedgerReadDb,
 ): Promise<number> {
   const db = tx ?? prisma
-  return getPaymentTotal({ companyWithdrawalId: withdrawalId }, db)
+  return getNetPaymentTotalByDirection({ companyWithdrawalId: withdrawalId }, 'OUT', db)
 }
 
 export async function getPartnerPaidTotal(

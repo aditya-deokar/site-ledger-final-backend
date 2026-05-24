@@ -8,10 +8,20 @@ import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
 import { getPartnerPaidTotal } from '../../services/ledger-read.service.js'
 import { getCompanyPartnerFund } from '../../utils/ledger-fund.js'
 import { LEDGER_TX_OPTIONS } from '../../shared/constants/ledger.js'
+import { requireIdempotencyKey } from '../../utils/idempotency.js'
+import { addMoneyValues, toDecimal, toMoneyNumber } from '../../utils/money.js'
 import { mapPartnerResponse } from './company.mapper.js'
 import { isCompanyServiceError, type CompanyServiceError } from './company.service.js'
 
 type CompanyRecord = NonNullable<Awaited<ReturnType<typeof getCompanyForUser>>>
+type PartnerListResponse = {
+  company: {
+    id: string
+    name: string
+  }
+  total_fund: number
+  partners: ReturnType<typeof mapPartnerResponse>[]
+}
 
 async function requireCompanyForUser(userId: string, message: string): Promise<CompanyRecord | CompanyServiceError> {
   const company = await getCompanyForUser(userId)
@@ -28,6 +38,7 @@ export async function addPartnerForUser(
     phone?: string
     investmentAmount: number
     stakePercentage: number
+    idempotencyKey?: string
   },
 ) {
   const company = await requireCompanyForUser(userId, 'No company found. Create one first.')
@@ -52,7 +63,7 @@ export async function addPartnerForUser(
             walletType: 'COMPANY',
             direction: 'IN',
             movementType: 'PARTNER_CAPITAL_IN',
-            amount: new Prisma.Decimal(data.investmentAmount),
+            amount: toDecimal(data.investmentAmount),
             idempotencyKey: `partner-create:${createdPartner.id}:capital`,
             note: 'Initial partner capital',
             partnerId: createdPartner.id,
@@ -85,7 +96,7 @@ export async function getPartnersForUser(userId: string) {
   if (isCompanyServiceError(company)) return company
 
   const cacheKey = CacheKeys.partnerList(company.id)
-  const cached = await cacheService.get<any>(cacheKey)
+  const cached = await cacheService.get<PartnerListResponse>(cacheKey)
   if (cached) return cached
 
   const companyWithPartners = await prisma.company.findUnique({
@@ -126,6 +137,7 @@ export async function updatePartnerForUser(
     phone?: string
     investmentAmount?: number
     stakePercentage?: number
+    idempotencyKey?: string
   },
 ) {
   const company = await requireCompanyForUser(userId, 'No company found')
@@ -148,23 +160,24 @@ export async function updatePartnerForUser(
         },
       })
 
-      if (data.investmentAmount !== undefined) {
-        const currentInvestment = await getPartnerPaidTotal(partnerId, tx)
-        const delta = data.investmentAmount - currentInvestment
+        if (data.investmentAmount !== undefined) {
+          const currentInvestment = await getPartnerPaidTotal(partnerId, tx)
+          const delta = data.investmentAmount - currentInvestment
 
-        if (delta !== 0) {
-          await createLedgerEntry(
-            {
-              companyId: company.id,
-              walletType: 'COMPANY',
-              direction: delta > 0 ? 'IN' : 'OUT',
-              movementType: delta > 0 ? 'PARTNER_CAPITAL_IN' : 'ADJUSTMENT',
-              amount: new Prisma.Decimal(Math.abs(delta)),
-              idempotencyKey: `partner-update:${partnerId}:${Date.now()}`,
-              note: delta > 0 ? 'Partner capital increased' : 'Partner capital adjusted down',
-              partnerId,
-            },
-            tx,
+          if (delta !== 0) {
+            const idempotencyKey = requireIdempotencyKey(data.idempotencyKey, 'Partner capital adjustment')
+            await createLedgerEntry(
+              {
+                companyId: company.id,
+                walletType: 'COMPANY',
+                direction: delta > 0 ? 'IN' : 'OUT',
+                movementType: delta > 0 ? 'PARTNER_CAPITAL_IN' : 'ADJUSTMENT',
+                amount: toDecimal(Math.abs(delta)),
+                idempotencyKey,
+                note: delta > 0 ? 'Partner capital adjustment increased net capital' : 'Partner capital adjustment reduced net capital',
+                partnerId,
+              },
+              tx,
           )
         }
       }
@@ -214,4 +227,59 @@ export async function deletePartnerForUser(partnerId: string, userId: string) {
   await invalidatePartnerCaches(company.id)
 
   return { message: `Partner ${existing.name} removed` }
+}
+
+export async function getPartnerLedgerForUser(partnerId: string, userId: string) {
+  const company = await requireCompanyForUser(userId, 'No company found')
+  if (isCompanyServiceError(company)) return company
+
+  const partner = await prisma.partner.findFirst({
+    where: { id: partnerId, companyId: company.id },
+  })
+  if (!partner) return { error: 'Partner not found', status: 404 }
+
+  const payments = await prisma.payment.findMany({
+    where: { partnerId, companyId: company.id },
+    orderBy: { postedAt: 'desc' },
+    select: {
+      id: true,
+      amount: true,
+      direction: true,
+      movementType: true,
+      note: true,
+      postedAt: true,
+      reversalOfPaymentId: true,
+    },
+  })
+
+  const totalIn = payments
+    .filter((p) => p.direction === 'IN')
+    .reduce((sum, payment) => addMoneyValues([sum, payment.amount]), toDecimal(0))
+  const totalOut = payments
+    .filter((p) => p.direction === 'OUT')
+    .reduce((sum, payment) => addMoneyValues([sum, payment.amount]), toDecimal(0))
+
+  return {
+    partner: {
+      id: partner.id,
+      name: partner.name,
+      email: partner.email,
+      phone: partner.phone,
+      stakePercentage: partner.stakePercentage,
+    },
+    summary: {
+      totalIn: toMoneyNumber(totalIn),
+      totalOut: toMoneyNumber(totalOut),
+      netCapital: toMoneyNumber(totalIn.sub(totalOut)),
+    },
+    entries: payments.map((p) => ({
+      id: p.id,
+      amount: toMoneyNumber(p.amount),
+      direction: p.direction,
+      movementType: p.movementType,
+      note: p.note,
+      reversalOfPaymentId: p.reversalOfPaymentId,
+      date: p.postedAt.toISOString(),
+    })),
+  }
 }

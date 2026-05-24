@@ -3,17 +3,18 @@ import {
   derivePaymentStatus,
   getExpensePaidTotal,
   getSiteBalance,
-  sumLedgerAmounts,
+  sumLedgerAmountsForDirection,
   type LedgerReadDb,
 } from './ledger-read.service.js'
+import { toMoneyNumber } from '../utils/money.js'
 
 export { getExpensePaidTotal } from './ledger-read.service.js'
 
 export function deriveExpensePaymentStatus(
   paidTotal: number,
-  expenseAmount: number,
+  expenseAmount: number | string | { toString(): string },
 ): 'PENDING' | 'PARTIAL' | 'COMPLETED' {
-  return derivePaymentStatus(expenseAmount, paidTotal)
+  return derivePaymentStatus(toMoneyNumber(expenseAmount), paidTotal)
 }
 
 export async function getExpenseRemaining(
@@ -31,16 +32,17 @@ export async function getExpenseRemaining(
   }
 
   const paidTotal = await getExpensePaidTotal(expenseId, db)
-  return expense.amount - paidTotal
+  return toMoneyNumber(expense.amount) - paidTotal
 }
 
 export function mapExpenseLedgerFields(
-  amount: number,
-  ledgerEntries: Array<{ amount: number | string | { toString(): string }; postedAt: Date }>,
+  amount: number | string | { toString(): string },
+  ledgerEntries: Array<{ amount: number | string | { toString(): string }; postedAt: Date; direction: 'IN' | 'OUT' }>,
 ) {
-  const amountPaid = sumLedgerAmounts(ledgerEntries)
-  const remaining = amount - amountPaid
-  const paymentStatus = deriveExpensePaymentStatus(amountPaid, amount)
+  const amountPaid = sumLedgerAmountsForDirection(ledgerEntries, 'OUT')
+  const normalizedAmount = toMoneyNumber(amount)
+  const remaining = normalizedAmount - amountPaid
+  const paymentStatus = deriveExpensePaymentStatus(amountPaid, normalizedAmount)
   const paymentDate = ledgerEntries.length > 0 ? ledgerEntries[0].postedAt.toISOString() : null
 
   return {
