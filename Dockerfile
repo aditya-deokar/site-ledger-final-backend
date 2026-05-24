@@ -13,8 +13,11 @@ COPY ./prisma ./prisma
 COPY tsconfig.json ./
 COPY prisma.config.ts ./
 
+# Provide a dummy DATABASE_URL for Prisma generation during build
+ENV DATABASE_URL="postgresql://dummy:dummy@localhost/dummy"
+
 # Generate Prisma client and build the app
-RUN DATABASE_URL="postgresql://dummy:dummy@localhost/dummy" npx prisma generate
+RUN npx prisma generate
 RUN npm run build
 
 # Stage 2: Production
