@@ -90,6 +90,11 @@ export function registerCustomerPaymentRoutes(customerRoutes: CustomerRouteApp) 
               ok: z.literal(true),
               data: z.object({
                 payments: z.array(customerPaymentHistoryItemSchema),
+                summary: z.object({
+                  totalCollected: z.number(),
+                  totalRefunded: z.number(),
+                  netAmount: z.number(),
+                }).optional(),
               }),
             }),
           },

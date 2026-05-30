@@ -212,6 +212,10 @@ export function registerInvestorTransactionRoutes(investorRoutes: InvestorRouteA
                 totalReturned: z.number(),
                 interestPaid: z.number(),
                 outstandingPrincipal: z.number(),
+                summary: z.object({
+                  outstandingPrincipal: z.number(),
+                  totalPaid: z.number(),
+                }).optional(),
               }),
             }),
           },

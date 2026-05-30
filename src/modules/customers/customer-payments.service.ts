@@ -123,7 +123,26 @@ export async function getCustomerPaymentsForUser(customerId: string, userId: str
     },
   })
 
+  const [collectedAggr, refundedAggr] = await Promise.all([
+    prisma.payment.aggregate({
+      where: { customerId, companyId: company.id, direction: 'IN', reversedAt: null },
+      _sum: { amount: true },
+    }),
+    prisma.payment.aggregate({
+      where: { customerId, companyId: company.id, direction: 'OUT', reversedAt: null },
+      _sum: { amount: true },
+    }),
+  ])
+
+  const totalCollected = Number(collectedAggr._sum.amount ?? 0)
+  const totalRefunded = Number(refundedAggr._sum.amount ?? 0)
+
   return {
     payments: payments.map(mapCustomerPaymentHistoryItem),
+    summary: {
+      totalCollected,
+      totalRefunded,
+      netAmount: totalCollected - totalRefunded,
+    },
   }
 }

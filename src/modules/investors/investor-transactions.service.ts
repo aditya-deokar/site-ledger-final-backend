@@ -369,6 +369,10 @@ export async function getTransactionsForUser(investorId: string, userId: string)
     totalReturned: view.investor.totalReturned,
     interestPaid: view.investor.interestPaid,
     outstandingPrincipal: view.investor.outstandingPrincipal,
+    summary: {
+      outstandingPrincipal: view.investor.outstandingPrincipal,
+      totalPaid: view.investor.totalReturned + view.investor.interestPaid,
+    },
   }
 
   await cacheService.set(cacheKey, responseData, CacheTTL.ENTITY_LIST)

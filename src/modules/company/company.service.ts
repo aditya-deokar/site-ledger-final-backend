@@ -185,50 +185,94 @@ export async function getCompanyActivityForUser(
   if (cached) return cached
 
   const fetchLimit = limit + 5
-  const payments = await prisma.payment.findMany({
-    where: {
-      companyId: company.id,
-      ...(query.cursor ? { postedAt: { lt: new Date(query.cursor) } } : {}),
-      OR: [
-        { companyWithdrawalId: { not: null } },
-        {
-          walletType: 'COMPANY',
-          movementType: { in: ['COMPANY_TO_SITE_TRANSFER', 'SITE_TO_COMPANY_TRANSFER'] },
+  const [payments, inflowAggr, outflowAggr] = await Promise.all([
+    prisma.payment.findMany({
+      where: {
+        companyId: company.id,
+        ...(query.cursor ? { postedAt: { lt: new Date(query.cursor) } } : {}),
+        OR: [
+          { companyWithdrawalId: { not: null } },
+          {
+            walletType: 'COMPANY',
+            movementType: { in: ['COMPANY_TO_SITE_TRANSFER', 'SITE_TO_COMPANY_TRANSFER'] },
+          },
+          { investorTransactionId: { not: null } },
+          { expenseId: { not: null } },
+          { partnerId: { not: null } },
+        ],
+      },
+      orderBy: { postedAt: 'desc' },
+      take: fetchLimit,
+      include: {
+        site: { select: { name: true } },
+        companyWithdrawal: { select: { note: true } },
+        partner: { select: { name: true } },
+        investorTransaction: {
+          select: {
+            note: true,
+            kind: true,
+            investor: { select: { name: true } },
+          },
         },
-        { investorTransactionId: { not: null } },
-        { expenseId: { not: null } },
-        { partnerId: { not: null } },
-      ],
-    },
-    orderBy: { postedAt: 'desc' },
-    take: fetchLimit,
-    include: {
-      site: { select: { name: true } },
-      companyWithdrawal: { select: { note: true } },
-      partner: { select: { name: true } },
-      investorTransaction: {
-        select: {
-          note: true,
-          kind: true,
-          investor: { select: { name: true } },
+        expense: {
+          select: {
+            description: true,
+            site: { select: { name: true } },
+          },
         },
       },
-      expense: {
-        select: {
-          description: true,
-          site: { select: { name: true } },
-        },
+    }),
+    prisma.payment.aggregate({
+      where: {
+        companyId: company.id,
+        direction: 'IN',
+        OR: [
+          { companyWithdrawalId: { not: null } },
+          {
+            walletType: 'COMPANY',
+            movementType: { in: ['COMPANY_TO_SITE_TRANSFER', 'SITE_TO_COMPANY_TRANSFER'] },
+          },
+          { investorTransactionId: { not: null } },
+          { expenseId: { not: null } },
+          { partnerId: { not: null } },
+        ],
       },
-    },
-  })
+      _sum: { amount: true },
+    }),
+    prisma.payment.aggregate({
+      where: {
+        companyId: company.id,
+        direction: 'OUT',
+        OR: [
+          { companyWithdrawalId: { not: null } },
+          {
+            walletType: 'COMPANY',
+            movementType: { in: ['COMPANY_TO_SITE_TRANSFER', 'SITE_TO_COMPANY_TRANSFER'] },
+          },
+          { investorTransactionId: { not: null } },
+          { expenseId: { not: null } },
+          { partnerId: { not: null } },
+        ],
+      },
+      _sum: { amount: true },
+    }),
+  ])
 
   const page = payments.slice(0, limit)
   const hasMore = payments.length > limit
   const nextCursor = hasMore && page.length > 0 ? page[page.length - 1].postedAt.toISOString() : null
 
+  const totalInflow = Number(inflowAggr._sum.amount ?? 0)
+  const totalOutflow = Number(outflowAggr._sum.amount ?? 0)
+
   const responseData = {
     activities: page.map(mapCompanyActivity),
     nextCursor,
+    summary: {
+      totalInflow,
+      totalOutflow,
+      grossFlow: totalInflow + totalOutflow,
+    },
   }
 
   await cacheService.set(cacheKey, responseData, CacheTTL.ACTIVITY_FEED)

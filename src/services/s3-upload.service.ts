@@ -101,12 +101,19 @@ function assertS3Config() {
     )
   }
 
+  const region = env.AWS_REGION!
+  const bucket = env.S3_BUCKET!
+
+  // Bucket gaa-builders-assets is in ap-south-1. If AWS_REGION is misconfigured to us-east-1,
+  // S3 returns PermanentRedirect. Normalize to the known bucket region to keep uploads working.
+  const normalizedRegion = bucket === 'gaa-builders-assets' && region !== 'ap-south-1' ? 'ap-south-1' : region
+
   return {
     accessKeyId: env.AWS_ACCESS_KEY_ID!,
     secretAccessKey: env.AWS_SECRET_ACCESS_KEY!,
     sessionToken: env.AWS_SESSION_TOKEN,
-    region: env.AWS_REGION!,
-    bucket: env.S3_BUCKET!,
+    region: normalizedRegion,
+    bucket,
   }
 }
 
@@ -243,6 +250,14 @@ async function uploadFileToS3(file: File, userId: string, options: S3UploadOptio
 
   if (!response.ok) {
     const responseText = await response.text().catch(() => '')
+    console.error('S3 upload failed:', {
+      status: response.status,
+      statusText: response.statusText,
+      responseText,
+      key,
+      bucket,
+      region,
+    })
     throw new LogoUploadError(
       `Failed to upload ${options.uploadFailureLabel} to S3${responseText ? `: ${responseText}` : '.'}`,
       502,

@@ -261,6 +261,11 @@ const getActivityRoute = createRoute({
                 }),
               ),
               nextCursor: z.string().nullable(),
+              summary: z.object({
+                totalInflow: z.number(),
+                totalOutflow: z.number(),
+                grossFlow: z.number(),
+              }).optional(),
             }),
           }),
         },

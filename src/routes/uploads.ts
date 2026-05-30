@@ -35,6 +35,9 @@ uploadRoutes.post('/company-logo', requireJwt, async (c) => {
       url: buildCompanyLogoProxyUrl(upload.key, new URL(c.req.url).origin),
     }, 201) as any
   } catch (error) {
+    // Log the full error for debugging
+    console.error('Company logo upload error:', error)
+    
     if (error instanceof LogoUploadError) {
       return jsonError(c, error.message, error.status) as any
     }

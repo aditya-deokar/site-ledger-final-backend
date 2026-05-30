@@ -1,5 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import type { AuthContext } from '../../types/auth.js'
+import { prisma } from '../../db/prisma.js'
 import { requireJwt } from '../../middlewares/jwt.js'
 import { jsonError, jsonOk } from '../../utils/response.js'
 import { createSiteSchema, errorResponseSchema } from './sites.schema.js'
@@ -242,6 +243,10 @@ const getSiteReportRoute = createRoute({
             ok: z.literal(true),
             data: z.object({
               report: siteReportSchema,
+              summary: z.object({
+                totalInflow: z.number(),
+                totalOutflow: z.number(),
+              }).optional(),
             }),
           }),
         },
@@ -262,7 +267,24 @@ siteRoutes.openapi(getSiteReportRoute, async (c) => {
   const report = await getSiteReportForUser(id, auth.userId)
   if (!report) return jsonError(c, 'Site not found', 404) as any
 
-  return jsonOk(c, { report }) as any
+  const [inflowAggr, outflowAggr] = await Promise.all([
+    prisma.payment.aggregate({
+      where: { siteId: id, direction: 'IN', reversedAt: null },
+      _sum: { amount: true },
+    }),
+    prisma.payment.aggregate({
+      where: { siteId: id, direction: 'OUT', reversedAt: null },
+      _sum: { amount: true },
+    }),
+  ])
+
+  return jsonOk(c, {
+    report,
+    summary: {
+      totalInflow: Number(inflowAggr._sum.amount ?? 0),
+      totalOutflow: Number(outflowAggr._sum.amount ?? 0),
+    },
+  }) as any
 })
 
 const toggleSiteRoute = createRoute({
