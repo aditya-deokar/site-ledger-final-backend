@@ -95,12 +95,15 @@ async function ensureVendorReceiptsForVendor(vendorId: string, companyId: string
 }
 
 export async function getVendorSummaryForUser(vendorId: string, userId: string) {
+  // Verify ownership before serving cached data — the cache key is keyed by
+  // vendorId only, so reading it before the company-scoped check would leak
+  // another tenant's vendor summary to any caller who knows the vendorId.
+  const context = await getVendorAccountingContext(vendorId, userId)
+  if (isVendorServiceError(context)) return context
+
   const cacheKey = CacheKeys.vendorDetail(vendorId)
   const cached = await cacheService.get<any>(cacheKey)
   if (cached) return cached
-
-  const context = await getVendorAccountingContext(vendorId, userId)
-  if (isVendorServiceError(context)) return context
 
   const [expenses, assignments, documentCount] = await Promise.all([
     getVendorExpenseRecords(context.vendor.id),
@@ -154,12 +157,12 @@ export async function getVendorTransactionsForUser(
   page?: number,
   size?: number,
 ) {
+  const context = await getVendorAccountingContext(vendorId, userId)
+  if (isVendorServiceError(context)) return context
+
   const cacheKey = `${CacheKeys.vendorTransactions(vendorId)}:${page ?? 1}:${size ?? 'all'}`
   const cached = await cacheService.get<any>(cacheKey)
   if (cached) return cached
-
-  const context = await getVendorAccountingContext(vendorId, userId)
-  if (isVendorServiceError(context)) return context
 
   const expenses = await getVendorExpenseRecords(context.vendor.id)
   const transactions = mapVendorBills(expenses)
@@ -245,12 +248,12 @@ export async function getVendorStatementForUser(
   page?: number,
   size?: number,
 ) {
+  const context = await getVendorAccountingContext(vendorId, userId)
+  if (isVendorServiceError(context)) return context
+
   const cacheKey = `${CacheKeys.vendorStatement(vendorId)}:${page ?? 1}:${size ?? 'all'}`
   const cached = await cacheService.get<any>(cacheKey)
   if (cached) return cached
-
-  const context = await getVendorAccountingContext(vendorId, userId)
-  if (isVendorServiceError(context)) return context
 
   const expenses = await getVendorExpenseRecords(context.vendor.id)
   const statementData = buildVendorStatement(context.vendor, expenses)

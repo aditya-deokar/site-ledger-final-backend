@@ -71,16 +71,23 @@ class CacheService {
       const client = getRedisClient()
       if (!client) return
 
+      const keysToDelete: string[] = []
       for await (const keys of client.scanIterator({ MATCH: pattern, COUNT: 100 })) {
         if (Array.isArray(keys)) {
-          for (const key of keys) await client.del(key)
+          keysToDelete.push(...keys)
         } else {
-          await client.del(keys as string)
+          keysToDelete.push(keys as string)
         }
       }
 
+      if (keysToDelete.length > 0) {
+        // UNLINK reclaims memory in a background thread (non-blocking), and one
+        // batched call avoids a round-trip per key inside the write request path.
+        await client.unlink(keysToDelete)
+      }
+
       redisCircuitBreaker.onSuccess()
-      log.debug({ pattern }, 'Cache del by pattern')
+      log.debug({ pattern, deleted: keysToDelete.length }, 'Cache del by pattern')
     } catch (err) {
       this.handleError('DEL_PATTERN', pattern, err)
     }

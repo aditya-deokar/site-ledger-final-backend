@@ -1,9 +1,12 @@
-import type { MiddlewareHandler } from 'hono'
+import type { Context, MiddlewareHandler } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
 import { createLogger } from '../config/logger.js'
+import { loadEnv } from '../config/env.js'
 import { getRedisClient, isRedisReady } from '../db/redis.js'
 import { jsonError } from '../utils/response.js'
 
 const log = createLogger('rate-limit')
+const { TRUST_PROXY } = loadEnv()
 
 type RateLimitOptions = {
   keyPrefix: string
@@ -18,7 +21,7 @@ type RateLimitEntry = {
 
 const buckets = new Map<string, RateLimitEntry>()
 
-function getClientIp(forwardedFor?: string | null, realIp?: string | null) {
+function getForwardedIp(forwardedFor?: string | null, realIp?: string | null) {
   if (forwardedFor) {
     return forwardedFor.split(',')[0]?.trim() || 'unknown'
   }
@@ -26,23 +29,33 @@ function getClientIp(forwardedFor?: string | null, realIp?: string | null) {
   return realIp?.trim() || 'unknown'
 }
 
-function getClientIdentity(headers: {
-  forwardedFor?: string | null
-  realIp?: string | null
-  cfConnectingIp?: string | null
-  xClientIp?: string | null
-  userAgent?: string | null
-}) {
-  const ip = getClientIp(
-    headers.forwardedFor ?? headers.cfConnectingIp ?? headers.xClientIp,
-    headers.realIp,
-  )
-
-  if (ip !== 'unknown') {
-    return ip
+function getClientIdentity(c: Context) {
+  // Only trust client-supplied forwarding headers when explicitly running behind a
+  // trusted proxy. Otherwise these headers are attacker-controlled and would let a
+  // direct caller rotate X-Forwarded-For to defeat the limiter entirely.
+  if (TRUST_PROXY) {
+    const ip = getForwardedIp(
+      c.req.header('x-forwarded-for')
+        ?? c.req.header('cf-connecting-ip')
+        ?? c.req.header('x-client-ip'),
+      c.req.header('x-real-ip'),
+    )
+    if (ip !== 'unknown') {
+      return ip
+    }
   }
 
-  const userAgent = headers.userAgent?.trim()
+  // Authoritative source: the actual TCP peer address, which cannot be spoofed.
+  try {
+    const remoteAddress = getConnInfo(c).remote.address?.trim()
+    if (remoteAddress) {
+      return remoteAddress
+    }
+  } catch {
+    // getConnInfo may be unavailable in some runtimes; fall through to UA bucketing.
+  }
+
+  const userAgent = c.req.header('user-agent')?.trim()
   return userAgent ? `ua:${userAgent}` : 'unknown'
 }
 
@@ -68,13 +81,7 @@ export function createRateLimitMiddleware(options: RateLimitOptions): Middleware
   const { keyPrefix, limit, windowMs } = options
 
   return async (c, next) => {
-    const clientIdentity = getClientIdentity({
-      forwardedFor: c.req.header('x-forwarded-for'),
-      realIp: c.req.header('x-real-ip'),
-      cfConnectingIp: c.req.header('cf-connecting-ip'),
-      xClientIp: c.req.header('x-client-ip'),
-      userAgent: c.req.header('user-agent'),
-    })
+    const clientIdentity = getClientIdentity(c)
     const key = `${keyPrefix}:${clientIdentity}:${c.req.path}`
 
     try {

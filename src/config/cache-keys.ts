@@ -30,6 +30,7 @@ export const CacheKeys = {
   // Site responses
   siteList: (companyId: string) => `gaa:sites:list:${companyId}`,
   siteDetail: (siteId: string) => `gaa:sites:detail:${siteId}`,
+  siteReport: (siteId: string) => `gaa:sites:report:${siteId}`,
   siteFundHistory: (siteId: string) => `gaa:sites:fund-history:${siteId}`,
   siteExpenseList: (siteId: string) => `gaa:sites:expense-list:${siteId}`,
   siteExpenseSummary: (siteId: string) => `gaa:sites:expense-summary:${siteId}`,

@@ -19,7 +19,17 @@ if (!rawConnectionString) {
 }
 
 const connectionString = normalizeConnectionString(rawConnectionString)
-const adapter = new PrismaPg({ connectionString })
+
+// Report/activity-feed endpoints fan out 8-15 parallel queries per request, so the
+// pg default pool of 10 serializes them under concurrency. Size the pool explicitly
+// (override with DATABASE_POOL_MAX; keep it small if behind a pgbouncer/serverless pooler).
+const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? '', 10)
+const adapter = new PrismaPg({
+  connectionString,
+  max: Number.isFinite(poolMax) && poolMax > 0 ? poolMax : 20,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 10_000,
+})
 
 export const prisma = new PrismaClient({
   adapter,

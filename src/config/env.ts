@@ -8,6 +8,13 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
   CORS_ORIGINS: z.string().optional(),
+  // Set to 'true' ONLY when the app runs behind a reverse proxy (nginx, Cloudflare,
+  // load balancer) that overwrites client IP headers. When false, forwarding headers
+  // are ignored for rate limiting so a direct attacker cannot spoof X-Forwarded-For.
+  TRUST_PROXY: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   SESSION_COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('lax'),
   SESSION_COOKIE_SECURE: z
     .enum(['true', 'false'])

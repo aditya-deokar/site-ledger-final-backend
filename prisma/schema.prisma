@@ -173,6 +173,9 @@ model Expense {
   site            Site             @relation(fields: [siteId], references: [id], onDelete: Cascade)
   vendor          Vendor?          @relation(fields: [vendorId], references: [id])
   vendorDocuments VendorDocument[]
+
+  @@index([vendorId, isDeleted])
+  @@index([siteId, isDeleted, createdAt])
 }
 
 model VendorSiteAssignment {
@@ -314,6 +317,9 @@ model Investor {
   company          Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   site             Site?                     @relation(fields: [siteId], references: [id])
   transactions     InvestorTransaction[]
+
+  @@index([companyId, isDeleted])
+  @@index([siteId, type, isDeleted])
 }
 
 model InvestorTransaction {
@@ -326,6 +332,8 @@ model InvestorTransaction {
   createdAt     DateTime                @default(now())
   investor      Investor                @relation(fields: [investorId], references: [id], onDelete: Cascade)
   ledgerEntries Payment[]               @relation("InvestorTransactionLedgerEntries")
+
+  @@index([investorId, isDeleted])
 }
 
 model CompanyWithdrawal {
@@ -337,6 +345,8 @@ model CompanyWithdrawal {
   createdAt     DateTime  @default(now())
   ledgerEntries Payment[] @relation("CompanyWithdrawalLedgerEntries")
   company       Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, isDeleted])
 }
 
 model ReceiptSequence {
@@ -397,9 +407,12 @@ model Payment {
 
   @@unique([companyId, idempotencyKey])
   @@index([companyId, walletType, postedAt])
+  @@index([companyId, postedAt])
   @@index([siteId, postedAt])
   @@index([movementType, postedAt])
   @@index([reversedAt, postedAt])
+  @@index([customerId])
+  @@index([expenseId])
 }
 
 model Employee {

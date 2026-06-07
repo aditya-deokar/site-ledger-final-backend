@@ -1,4 +1,7 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
+import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
+import { cacheService } from '../../services/cache.service.js'
 import { sumDirectionalLedgerAmounts } from '../../services/customer-ledger.service.js'
 import { calculateInvestorLedgerTotals } from '../../services/investor-ledger.service.js'
 import { toMoneyNumber } from '../../utils/money.js'
@@ -49,9 +52,34 @@ function mapRecentActivityLabel(movementType: string) {
   }
 }
 
+// Cap the per-report fund-history list. The running balance stays exact (it is
+// reconstructed from the global net, walking backwards), only the displayed rows
+// are limited to the most recent entries.
+const FUND_HISTORY_LIMIT = 100
+
 export async function getSiteReportForUser(siteId: string, userId: string) {
   const { company, site } = await getSiteForUser(siteId, userId)
   if (!company || !site) return null
+
+  const cacheKey = CacheKeys.siteReport(site.id)
+  const cached = await cacheService.get<Awaited<ReturnType<typeof buildSiteReport>>>(cacheKey)
+  if (cached) return cached
+
+  const report = await buildSiteReport(company, site)
+  await cacheService.set(cacheKey, report, CacheTTL.SITE_DETAIL)
+  return report
+}
+
+async function buildSiteReport(
+  company: { id: string },
+  site: NonNullable<Awaited<ReturnType<typeof getSiteForUser>>['site']>,
+) {
+  const fundTransferWhere = {
+    companyId: company.id,
+    siteId: site.id,
+    walletType: 'SITE',
+    movementType: { in: ['COMPANY_TO_SITE_TRANSFER', 'SITE_TO_COMPANY_TRANSFER'] },
+  } satisfies Prisma.PaymentWhereInput
 
   const [
     partnerAllocatedFund,
@@ -67,7 +95,9 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
     customersRaw,
     expensesRaw,
     investorsRaw,
-    fundHistoryEntries,
+    fundHistoryRecent,
+    fundTransferInAggr,
+    fundTransferOutAggr,
     recentPayments,
   ] = await Promise.all([
     getSitePartnerAllocatedFund(site.id),
@@ -140,13 +170,18 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
       },
     }),
     prisma.payment.findMany({
-      where: {
-        companyId: company.id,
-        siteId: site.id,
-        walletType: 'SITE',
-        movementType: { in: ['COMPANY_TO_SITE_TRANSFER', 'SITE_TO_COMPANY_TRANSFER'] },
-      },
-      orderBy: [{ postedAt: 'asc' }, { id: 'asc' }],
+      where: fundTransferWhere,
+      orderBy: [{ postedAt: 'desc' }, { id: 'desc' }],
+      take: FUND_HISTORY_LIMIT,
+      select: { id: true, amount: true, direction: true, note: true, postedAt: true },
+    }),
+    prisma.payment.aggregate({
+      where: { ...fundTransferWhere, direction: 'IN' },
+      _sum: { amount: true },
+    }),
+    prisma.payment.aggregate({
+      where: { ...fundTransferWhere, direction: 'OUT' },
+      _sum: { amount: true },
     }),
     prisma.payment.findMany({
       where: {
@@ -247,21 +282,25 @@ export async function getSiteReportForUser(siteId: string, userId: string) {
     }
   })
 
-  let runningBalance = 0
-  const fundHistory = fundHistoryEntries
-    .map((entry) => {
-      const signedAmount = entry.direction === 'IN' ? Number(entry.amount) : -Number(entry.amount)
-      runningBalance += signedAmount
-      return {
-        id: entry.id,
-        type: entry.direction === 'IN' ? ('ALLOCATION' as const) : ('WITHDRAWAL' as const),
-        amount: Number(entry.amount),
-        note: entry.note,
-        runningBalance,
-        createdAt: entry.postedAt.toISOString(),
-      }
-    })
-    .reverse()
+  // fundHistoryRecent is newest-first. The running balance after the newest entry
+  // equals the global net of all transfers; walk backwards subtracting each entry's
+  // signed amount so the displayed (capped) window keeps exact running balances.
+  const fundTransferInTotal = Number(fundTransferInAggr._sum.amount ?? 0)
+  const fundTransferOutTotal = Number(fundTransferOutAggr._sum.amount ?? 0)
+  let balanceAfterEntry = fundTransferInTotal - fundTransferOutTotal
+  const fundHistory = fundHistoryRecent.map((entry) => {
+    const signedAmount = entry.direction === 'IN' ? Number(entry.amount) : -Number(entry.amount)
+    const runningBalance = balanceAfterEntry
+    balanceAfterEntry -= signedAmount
+    return {
+      id: entry.id,
+      type: entry.direction === 'IN' ? ('ALLOCATION' as const) : ('WITHDRAWAL' as const),
+      amount: Number(entry.amount),
+      note: entry.note,
+      runningBalance,
+      createdAt: entry.postedAt.toISOString(),
+    }
+  })
 
   const recentActivity = recentPayments.map((payment) => {
     const label = mapRecentActivityLabel(payment.movementType)

@@ -10,7 +10,7 @@ export async function invalidatePartnerCaches(companyId: string) {
     cacheService.del(CacheKeys.companyTotalFund(companyId)),
     cacheService.del(CacheKeys.companyAvailableFund(companyId)),
     cacheService.del(CacheKeys.companyDetails(companyId)),
-    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:*`),
+    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:first:*`),
   ])
 }
 
@@ -23,12 +23,13 @@ export async function invalidateSiteFundCaches(companyId: string, siteId: string
     cacheService.del(CacheKeys.siteAllocated(siteId)),
     cacheService.del(CacheKeys.siteRemaining(siteId)),
     cacheService.del(CacheKeys.siteDetail(siteId)),
+    cacheService.del(CacheKeys.siteReport(siteId)),
     cacheService.del(CacheKeys.siteFundHistory(siteId)),
     cacheService.del(CacheKeys.companyAllocated(companyId)),
     cacheService.del(CacheKeys.companyAvailableFund(companyId)),
     cacheService.del(CacheKeys.companyDetails(companyId)),
     cacheService.delByPattern(`${CacheKeys.siteList(companyId)}:*`),
-    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:*`),
+    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:first:*`),
   ])
 }
 
@@ -39,11 +40,12 @@ export async function invalidateExpenseCaches(companyId: string, siteId: string)
     cacheService.del(CacheKeys.siteExpenses(siteId)),
     cacheService.del(CacheKeys.siteRemaining(siteId)),
     cacheService.del(CacheKeys.siteDetail(siteId)),
+    cacheService.del(CacheKeys.siteReport(siteId)),
     cacheService.del(CacheKeys.siteExpenseSummary(siteId)),
     cacheService.del(CacheKeys.siteExpenseList(siteId)),
     cacheService.delByPattern(`${CacheKeys.companyExpenses(companyId)}:*`),
     cacheService.delByPattern(`${CacheKeys.siteList(companyId)}:*`),
-    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:*`),
+    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:first:*`),
   ])
 }
 
@@ -54,11 +56,12 @@ export async function invalidateCustomerCaches(companyId: string, siteId: string
     cacheService.del(CacheKeys.siteCustomerPayments(siteId)),
     cacheService.del(CacheKeys.siteRemaining(siteId)),
     cacheService.del(CacheKeys.siteDetail(siteId)),
+    cacheService.del(CacheKeys.siteReport(siteId)),
     cacheService.del(CacheKeys.siteFloors(siteId)),
     cacheService.del(CacheKeys.siteCustomers(siteId)),
     cacheService.delByPattern(`${CacheKeys.customerList(companyId)}:*`),
     cacheService.delByPattern(`${CacheKeys.siteList(companyId)}:*`),
-    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:*`),
+    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:first:*`),
   ])
 }
 
@@ -72,7 +75,7 @@ export async function invalidateInvestorCaches(companyId: string, siteId?: strin
     cacheService.del(CacheKeys.companyTotalFund(companyId)),
     cacheService.del(CacheKeys.companyAvailableFund(companyId)),
     cacheService.del(CacheKeys.companyDetails(companyId)),
-    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:*`),
+    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:first:*`),
   ]
 
   if (siteId) {
@@ -82,6 +85,7 @@ export async function invalidateInvestorCaches(companyId: string, siteId?: strin
       cacheService.del(CacheKeys.siteAllocated(siteId)),
       cacheService.del(CacheKeys.siteRemaining(siteId)),
       cacheService.del(CacheKeys.siteDetail(siteId)),
+      cacheService.del(CacheKeys.siteReport(siteId)),
       cacheService.del(CacheKeys.siteInvestors(siteId)),
       cacheService.delByPattern(`${CacheKeys.siteList(companyId)}:*`),
     )
@@ -106,7 +110,7 @@ export async function invalidateWithdrawalCaches(companyId: string) {
     cacheService.del(CacheKeys.companyWithdrawalList(companyId)),
     cacheService.del(CacheKeys.companyAvailableFund(companyId)),
     cacheService.del(CacheKeys.companyDetails(companyId)),
-    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:*`),
+    cacheService.delByPattern(`${CacheKeys.activityFeed(companyId)}:first:*`),
   ])
 }
 

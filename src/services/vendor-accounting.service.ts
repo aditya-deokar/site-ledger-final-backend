@@ -68,6 +68,47 @@ function getEffectiveBillDate(expense: Pick<VendorExpenseRecord, 'billDate' | 'c
   return expense.billDate ?? expense.createdAt
 }
 
+const VENDOR_EXPENSE_INCLUDE = {
+  site: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+  vendorDocuments: {
+    select: {
+      id: true,
+    },
+  },
+  ledgerEntries: {
+    select: {
+      id: true,
+      amount: true,
+      direction: true,
+      note: true,
+      postedAt: true,
+      paymentMode: true,
+      referenceNumber: true,
+      receipt: {
+        select: {
+          id: true,
+          receiptNumber: true,
+          status: true,
+          createdAt: true,
+        },
+      },
+    },
+    orderBy: {
+      postedAt: 'desc',
+    },
+  },
+} satisfies Prisma.ExpenseInclude
+
+const VENDOR_EXPENSE_ORDER_BY = [
+  { billDate: 'desc' },
+  { createdAt: 'desc' },
+] satisfies Prisma.ExpenseOrderByWithRelationInput[]
+
 export async function getVendorExpenseRecords(
   vendorId: string,
   tx?: LedgerReadDb,
@@ -79,48 +120,46 @@ export async function getVendorExpenseRecords(
       vendorId,
       isDeleted: false,
     },
-    include: {
-      site: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-      vendorDocuments: {
-        select: {
-          id: true,
-        },
-      },
-      ledgerEntries: {
-        select: {
-          id: true,
-          amount: true,
-          direction: true,
-          note: true,
-          postedAt: true,
-          paymentMode: true,
-          referenceNumber: true,
-          receipt: {
-            select: {
-              id: true,
-              receiptNumber: true,
-              status: true,
-              createdAt: true,
-            },
-          },
-        },
-        orderBy: {
-          postedAt: 'desc',
-        },
-      },
-    },
-    orderBy: [
-      { billDate: 'desc' },
-      { createdAt: 'desc' },
-    ],
+    include: VENDOR_EXPENSE_INCLUDE,
+    orderBy: VENDOR_EXPENSE_ORDER_BY,
   })
 
   return expenses as VendorExpenseRecord[]
+}
+
+/**
+ * Batched variant of getVendorExpenseRecords for the vendor list: fetches every
+ * vendor's expenses (with ledger entries) in a SINGLE query instead of one query
+ * per vendor, then groups by vendorId. Eliminates the O(vendors) N+1 on GET /vendors.
+ */
+export async function getVendorExpenseRecordsByVendor(
+  vendorIds: string[],
+  tx?: LedgerReadDb,
+): Promise<Map<string, VendorExpenseRecord[]>> {
+  const byVendor = new Map<string, VendorExpenseRecord[]>()
+  if (vendorIds.length === 0) return byVendor
+
+  const db = tx ?? prisma
+  const expenses = await db.expense.findMany({
+    where: {
+      vendorId: { in: vendorIds },
+      isDeleted: false,
+    },
+    include: VENDOR_EXPENSE_INCLUDE,
+    orderBy: VENDOR_EXPENSE_ORDER_BY,
+  })
+
+  for (const expense of expenses as VendorExpenseRecord[]) {
+    if (!expense.vendorId) continue
+    const list = byVendor.get(expense.vendorId)
+    if (list) {
+      list.push(expense)
+    } else {
+      byVendor.set(expense.vendorId, [expense])
+    }
+  }
+
+  return byVendor
 }
 
 export function summarizeVendorRecords(
@@ -240,42 +279,68 @@ export function mapVendorReceipts(
   },
   expenses: VendorExpenseRecord[],
 ) {
+  const round2 = (value: number) => Math.round(value * 100) / 100
+
   return expenses
-    .flatMap((expense) =>
-      expense.ledgerEntries
+    .flatMap((expense) => {
+      const billAmount = toMoneyNumber(expense.amount)
+
+      // Build a chronological running total of net payments for this bill (OUT adds,
+      // IN reversals subtract) so each receipt reflects the amount paid and balance
+      // AS OF that payment — not "bill minus this single payment", which is wrong
+      // for any bill settled in more than one installment.
+      const chronological = [...expense.ledgerEntries].sort((left, right) => {
+        const delta = left.postedAt.getTime() - right.postedAt.getTime()
+        return delta !== 0 ? delta : left.id.localeCompare(right.id)
+      })
+      const paidToDateByPaymentId = new Map<string, number>()
+      let runningPaid = 0
+      for (const entry of chronological) {
+        runningPaid = round2(runningPaid + (entry.direction === 'OUT' ? Number(entry.amount) : -Number(entry.amount)))
+        paidToDateByPaymentId.set(entry.id, runningPaid)
+      }
+
+      return expense.ledgerEntries
         .filter((payment) => payment.receipt && payment.direction === 'OUT')
-        .map((payment) => ({
-          id: payment.receipt!.id,
-          paymentId: payment.id,
-          expenseId: expense.id,
-          siteId: expense.siteId,
-          siteName: expense.site.name,
-          siteAddress: expense.site.address,
-          vendorId: vendor.id,
-          vendorName: vendor.name,
-          vendorType: vendor.type,
-          contactPersonName: vendor.contactPersonName,
-          vendorPhone: vendor.phone,
-          vendorEmail: vendor.email,
-          vendorAddress: vendor.address,
-          vendorGstin: vendor.gstin,
-          vendorPan: vendor.pan,
-          billNumber: expense.billNumber,
-           billAmount: toMoneyNumber(expense.amount),
-          billDate: getEffectiveBillDate(expense).toISOString(),
-          dueDate: expense.dueDate?.toISOString() ?? null,
-          description: expense.description,
-          reason: expense.reason,
-          amount: Number(payment.amount),
-          paymentMode: payment.paymentMode,
-          referenceNumber: payment.referenceNumber,
-          note: payment.note,
-          date: payment.postedAt.toISOString(),
-          receiptNumber: payment.receipt!.receiptNumber,
-          status: payment.receipt!.status,
-          createdAt: payment.receipt!.createdAt.toISOString(),
-        })),
-    )
+        .map((payment) => {
+          const amountPaidToDate = paidToDateByPaymentId.get(payment.id) ?? Number(payment.amount)
+          const balanceDue = Math.max(round2(billAmount - amountPaidToDate), 0)
+
+          return {
+            id: payment.receipt!.id,
+            paymentId: payment.id,
+            expenseId: expense.id,
+            siteId: expense.siteId,
+            siteName: expense.site.name,
+            siteAddress: expense.site.address,
+            vendorId: vendor.id,
+            vendorName: vendor.name,
+            vendorType: vendor.type,
+            contactPersonName: vendor.contactPersonName,
+            vendorPhone: vendor.phone,
+            vendorEmail: vendor.email,
+            vendorAddress: vendor.address,
+            vendorGstin: vendor.gstin,
+            vendorPan: vendor.pan,
+            billNumber: expense.billNumber,
+            billAmount,
+            billDate: getEffectiveBillDate(expense).toISOString(),
+            dueDate: expense.dueDate?.toISOString() ?? null,
+            description: expense.description,
+            reason: expense.reason,
+            amount: Number(payment.amount),
+            amountPaidToDate,
+            balanceDue,
+            paymentMode: payment.paymentMode,
+            referenceNumber: payment.referenceNumber,
+            note: payment.note,
+            date: payment.postedAt.toISOString(),
+            receiptNumber: payment.receipt!.receiptNumber,
+            status: payment.receipt!.status,
+            createdAt: payment.receipt!.createdAt.toISOString(),
+          }
+        })
+    })
     .sort((left, right) => right.date.localeCompare(left.date))
 }
 

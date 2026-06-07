@@ -215,6 +215,8 @@ export const vendorReceiptSchema = z.object({
   description: z.string().nullable(),
   reason: z.string().nullable(),
   amount: z.number(),
+  amountPaidToDate: z.number(),
+  balanceDue: z.number(),
   paymentMode: paymentModeSchema.nullable(),
   referenceNumber: z.string().nullable(),
   note: z.string().nullable(),

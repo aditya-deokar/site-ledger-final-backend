@@ -3,7 +3,7 @@ import { getCompanyForUser } from '../../shared/access/company-access.js'
 import { invalidateVendorCaches } from '../../services/cache-invalidation.js'
 import { cacheService } from '../../services/cache.service.js'
 import { CacheKeys, CacheTTL } from '../../config/cache-keys.js'
-import { getVendorExpenseRecords, summarizeVendorRecords } from '../../services/vendor-accounting.service.js'
+import { getVendorExpenseRecordsByVendor, summarizeVendorRecords } from '../../services/vendor-accounting.service.js'
 import { mapVendorBase, mapVendorDocument, mapVendorListItem } from './vendors.mapper.js'
 import { toDecimal, toMoneyNumber, type MoneyInput } from '../../utils/money.js'
 
@@ -107,20 +107,20 @@ function normalizeVendorWriteInput(data: Partial<VendorInput>) {
 }
 
 async function buildVendorSummaryMap(vendors: Array<{ id: string; openingBalanceAmount: MoneyInput }>) {
-  const summaryEntries = await Promise.all(
-    vendors.map(async (vendor) => {
-      const expenses = await getVendorExpenseRecords(vendor.id)
-      const summary = summarizeVendorRecords(expenses, vendor.openingBalanceAmount)
-      return [
-        vendor.id,
-        {
-          ...summary,
-          documentCount: 0,
-          siteCount: 0,
-        },
-      ] as const
-    }),
-  )
+  const expensesByVendor = await getVendorExpenseRecordsByVendor(vendors.map((vendor) => vendor.id))
+
+  const summaryEntries = vendors.map((vendor) => {
+    const expenses = expensesByVendor.get(vendor.id) ?? []
+    const summary = summarizeVendorRecords(expenses, vendor.openingBalanceAmount)
+    return [
+      vendor.id,
+      {
+        ...summary,
+        documentCount: 0,
+        siteCount: 0,
+      },
+    ] as const
+  })
 
   return new Map(summaryEntries)
 }
